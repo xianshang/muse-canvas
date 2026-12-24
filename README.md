@@ -8,7 +8,56 @@
 > - **不含账号池轮询/额度绕过**：渠道调度只做能力匹配、同集亲和、负载均衡、故障改派与用量记账；额度耗尽时停派并告警，不自动换号继续。
 > - **真实生成尚未验收**：目前全部模块以 mock/合成素材验证通过；真实账号单镜生成（质量、耗时、额度、声音漂移）待使用者本人在本地授权后验收。
 
-![调度台示意](docs/images/console-mockup.png)
+![统一工作台总览](docs/images/studio-home.png)
+
+## 界面效果图
+
+以下均为本地运行统一工作台（`./start.sh`，`http://127.0.0.1:17371`）在 1440×900 桌面视口下的实景截图（mock 模式）：
+
+### 1. 工作台总览（`/`）与无限画布节点视图（`/canvas/:id`）
+
+统一工作台入口整合本地 SQLite 权威库、SHA-256 内容寻址资产、模型 Provider 适配层与 FFmpeg 引擎状态；点击项目即可进入基于 MIT `infinite-canvas` 的节点连线画布（自动维护 `@Image1` / `[图1]` 角色与场景绑定连线）：
+
+![无限画布节点界面](docs/images/studio-canvas.png)
+
+### 2. 分镜道双向投影视图（`/storyboard`）
+
+按「集 / 场 / 镜」顺序管理分镜轨道，与无限画布共享同一份 SQLite 源数据并实时双向对齐：
+
+![分镜道界面](docs/images/studio-storyboard.png)
+
+### 3. 渠道调度中心（`/channels`）
+
+由 `channels/` 实时驱动：展示单/多参考图与尾帧能力矩阵、同集亲和映射、实时故障改派演练与分渠道记账流水（严守单账号显式配置与额度耗尽停派告警边界）：
+
+![渠道调度中心](docs/images/studio-channels.png)
+
+### 4. 短剧工具箱与 PIL 封面生成（`/toolbox`）
+
+由 `features/` 实时驱动：集成场景卡与拼词、本地 PIL 竖屏/横屏/方形封面真渲染预览、每集提示词包导出、待确认指派与声音锁定授权校验：
+
+![短剧工具箱与封面生成](docs/images/studio-toolbox.png)
+
+### 5. 本地 FFmpeg 合片台（`/video-studio`）
+
+支持多预设（9:16 / 16:9 / 1:1）、`xfade` 转场、`Noto Sans CJK SC` ASS 中文字幕烧录、混音轨叠加与成片自动写回本地资产库：
+
+![本地合片台](docs/images/studio-video.png)
+
+### 6. MCP 生产调度连接器（`/mcp-tools`）
+
+内置 14 个标准 JSON-RPC 2.0 调度工具在线测试台（含明文 `api_key` 拦截与 `confirm=false` 越权拍板拦截安全测试）及 Claude Code / Codex / Cursor `stdio` 配置一键复制：
+
+![MCP 生产调度连接器](docs/images/studio-mcp.png)
+
+<details>
+<summary>原生零依赖 Python P5 调度台与封面模板示意（可单独运行 <code>python3 p5/server.py</code> 或通过 <code>/py-console/</code> 访问）</summary>
+
+![原生 P5 调度台示意](docs/images/console-mockup.png)
+
+![封面模板演示](docs/images/cover-demo.png)
+
+</details>
 
 ## 统一三层架构
 
@@ -45,10 +94,6 @@
 | `p5/` | 原生零依赖调度台界面（支持独立运行或通过 `/py-console/` 访问） | 34/34 |
 
 各阶段细节见根目录 `*-REPORT.md`，总体方案见 `PLAN.md`。
-
-封面演示（模板排版，底图为占位渐变）：
-
-![封面演示](docs/images/cover-demo.png)
 
 ## 快速启动
 
