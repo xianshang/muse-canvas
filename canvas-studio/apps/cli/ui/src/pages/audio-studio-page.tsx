@@ -156,7 +156,7 @@ export default function AudioStudioPage() {
     const kindLabel: Record<string, string> = { all: "全部音源", bgm: "BGM 配乐", sfx: "音效", ambience: "环境声", voice: "人声/配音" };
 
     return (
-        <div className="min-h-full bg-zinc-50/70 px-6 py-6 text-zinc-900">
+        <div className="h-full overflow-y-auto bg-zinc-50/70 px-6 py-6 text-zinc-900">
             <div className="mx-auto max-w-6xl space-y-5">
                 <header className="rounded-2xl border border-zinc-200 bg-white p-5">
                     <h1 className="inline-flex items-center gap-2 text-lg font-semibold text-zinc-950">

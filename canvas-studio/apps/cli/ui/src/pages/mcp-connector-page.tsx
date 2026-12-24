@@ -114,7 +114,7 @@ export default function McpConnectorPage() {
     const activeToolDef = info?.tools.find((t) => t.name === selectedTool);
 
     return (
-        <div className="min-h-full bg-zinc-50/70 px-6 py-6 text-zinc-900">
+        <div className="h-full overflow-y-auto bg-zinc-50/70 px-6 py-6 text-zinc-900">
             <div className="mx-auto max-w-6xl space-y-5">
                 {/* Header */}
                 <div className="flex flex-wrap items-start justify-between gap-4">
