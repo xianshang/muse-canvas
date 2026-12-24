@@ -118,6 +118,20 @@ chmod +x start.sh
 
 > 首次在空仓库克隆后直接运行 `./start.sh` 时，若尚未导入自己的提示词库，`unified_bridge.py` 会自动在 `data/muse-py/` 下初始化 6 条占位示例提示词，确保开箱可运行；当你按下方步骤导入自有快照到 `p2/data/prompt_library.db` 后，将自动直连你的真实提示词库（只读模式）。
 
+
+### Windows
+
+装好 Git、Node.js 22+、Python 3.10+（勾选 Add to PATH）后，在 PowerShell 里：
+
+```powershell
+corepack enable
+git clone https://github.com/xianshang/muse-canvas.git
+cd muse-canvas
+.\start.bat
+```
+
+首次会自动装依赖并构建，完成后浏览器打开 `http://127.0.0.1:17371/`。合片功能另需 ffmpeg 并加入 PATH。
+
 ### 方式二：仅启动零依赖 Python 调度台
 
 ```bash
