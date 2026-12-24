@@ -1,6 +1,6 @@
 # muse-canvas
 
-本地优先的 AI 短视频创作工作台：无限画布 + Agent 编排调度 + 本地提示词库 + 资产管理 + FFmpeg 合片 + 音源频道，通过可替换的 muse2api 接口层调用 Muse 的对话/生图/生视频能力。
+本地优先的 AI 短视频创作统一工作台：基于 MIT 开源无限画布内核（`canvas-studio/`）与零依赖 Python 本地调度后端（`p0/`–`p5/`、`channels/`、`features/`、`mcp/`、`unified_bridge.py`），提供无限画布、分镜道、Agent 四道门编排、本地提示词库、SHA-256 资产管理、多渠道能力调度、短剧工具箱、MCP 14 工具连接器、FFmpeg 合片与音源频道。
 
 > **声明**
 > - 本项目是**非官方**的第三方工具，与 Meta / Muse 官方无关。
@@ -10,38 +10,39 @@
 
 ![调度台示意](docs/images/console-mockup.png)
 
-## 三层架构
+## 统一三层架构
 
 ```text
-画布层  basketikun/infinite-canvas（MIT，上游项目，不在本仓库内）
-        节点连线 / 分镜道 / 创作台 / 资产页 / 提示词库 / 合片页
-            ↓ 本地 API
-本地创作服务（本仓库，数据在自己手里）
-        项目 · 资产 · 本地提示词库（SQLite + 文件）
-        Agent 编排 / 四道确认门 / 任务队列 / 渠道调度
-        FFmpeg 合片 / 音源频道 / MCP 连接器 / 调度台界面
-            ↓ OpenAI 兼容 /v1 + 扩展字段
-接口层  muse2api（可替换 Provider，上游项目，不在本仓库内）
-        chat / image / video；分支可换，项目数据不受影响
-            ↓
-        muse.ai
+统一画布与前端层  canvas-studio/（基于 MIT basketikun/infinite-canvas 二开）
+                 无限画布 / 分镜道 / 创作编排 / 资产库 / 提示词库 / 合片台 / 音源频道 / 模型适配
+                 + 渠道调度 (/channels) / 短剧工具箱 (/toolbox) / MCP 连接器 (/mcp-tools)
+                 + 原生 Python P5 调度台代理 (/py-console/)
+                     ↓ Express 桥接 (/api/muse-py/* -> 127.0.0.1:18765)
+本地创作后端      unified_bridge.py + p0/..p5/ + channels/ + features/ + mcp/（数据全在本地）
+                 项目 · 资产 · 本地提示词库（SQLite + 文件）
+                 Agent 编排 / 四道确认门 / 任务队列 / 渠道调度
+                 FFmpeg 合片 / 音源频道 / MCP 14 工具连接器 / 原生 P5 调度台
+                     ↓ OpenAI 兼容 /v1 + 扩展字段
+接口层            muse2api 或任意 OpenAI 兼容单账号端点（可替换 Provider，不在本仓库内）
 ```
 
 关键原则：接口层可替换；所有生成任务带幂等键与溯源（提示词、参考资产、模型、参数、任务 ID），超时只查原任务、绝不自动重提重复扣额度；不支持的能力显式降级声明（`x_warnings`），不静默出错。
 
 ## 模块清单
 
-| 目录 | 内容 | 测试 |
+| 目录 / 文件 | 内容 | 自动化测试 |
 |---|---|---|
+| `canvas-studio/` | 统一前端（React/Vite）与 Node/Express 服务端（SQLite+CAS、FFmpeg 合片、Provider 适配、Python 桥接） | 11/11 |
+| `unified_bridge.py` | Python 统一 API 桥接（无损扩展 `p5/server.py`，暴露 `channels/`、`features/`、`mcp/` 14 工具与二进制资产流） | 随桥接集成验收 |
 | `p0/` | Provider 接口契约 + mock muse2api + 契约测试 | 21/21 |
 | `p1/` | muse2api 适配层（模型名映射/幂等/错误分类/降级声明）、资产库最小版、单镜闭环 | 契约 21/21 |
-| `p2/` | 本地提示词库（参考图三态、实例化、测试回写）、人物定妆锁定 | 19/19 |
+| `p2/` | 本地提示词库（参考图三态、实例化、测试回写）、人物定妆锁定 + `convert_muse_export.py` 导出转换器 | 19/19 |
 | `p3/` | Agent 编排：一句话拆剧本→绑定→四道确认门→批量队列→回写、续集复用 | 39/39 |
 | `p4/` | FFmpeg 合片（转场/字幕/多轨混音/响度归一）、音源频道与授权标签、TTS/ASR 接口 | 22/22 |
 | `channels/` | 渠道调度层：能力派单、同集亲和、故障改派、额度停派、分渠道记账 | 32/32 |
-| `mcp/` | MCP 连接器（stdio + JSON-RPC，14 个调度工具） | 30/30 |
-| `features/` | 场景卡、封面生成、每集提示词包、素材上传、待确认指派、声音锁定与克隆接口 | 49/49 |
-| `p5/` | 调度台界面（零依赖本地 Web 服务） | 34/34 |
+| `mcp/` | MCP 连接器（stdio + JSON-RPC，14 个调度工具，明文凭据与未确认拍板拦截） | 30/30 |
+| `features/` | 场景卡、PIL 封面生成、每集提示词包、素材上传、待确认指派、声音锁定与克隆授权校验 | 49/49 |
+| `p5/` | 原生零依赖调度台界面（支持独立运行或通过 `/py-console/` 访问） | 34/34 |
 
 各阶段细节见根目录 `*-REPORT.md`，总体方案见 `PLAN.md`。
 
@@ -51,15 +52,32 @@
 
 ## 快速启动
 
-要求：Python 3.10+；合片需要系统 `ffmpeg`/`ffprobe`。核心模块零第三方依赖。
+### 方式一：一键启动统一工作台（推荐）
 
-### 调度台界面
+要求：Node.js 22+、`pnpm`、Python 3.10+（封面生成需 `Pillow`，合片需系统 `ffmpeg`/`ffprobe`）。
+
+```bash
+chmod +x start.sh
+./start.sh              # 前台启动：Python 桥接 (127.0.0.1:18765) + 统一工作台 (0.0.0.0:17371)
+./start.sh --bg         # 后台守护启动
+./start.sh --status     # 查看 Node 与 Python 桥接健康状态
+./start.sh --stop       # 同时停止前后端进程
+```
+
+启动后访问：
+- `http://127.0.0.1:17371/` — 统一工作台首页（无限画布、分镜道、创作编排、资产库、提示词库、合片台、音源频道、模型适配）
+- `http://127.0.0.1:17371/channels` — 渠道调度中心（能力匹配、同集亲和、故障改派、额度停派演练）
+- `http://127.0.0.1:17371/toolbox` — 短剧工具箱（场景卡、PIL 封面生成预览、每集提示词包导出、待确认指派、声音锁定与授权校验）
+- `http://127.0.0.1:17371/mcp-tools` — MCP 14 工具在线测试与 Claude/Cursor `stdio` 配置导出
+- `http://127.0.0.1:17371/py-console/` — 原生 Python P5 调度台（零修改代理）
+
+> 首次在空仓库克隆后直接运行 `./start.sh` 时，若尚未导入自己的提示词库，`unified_bridge.py` 会自动在 `data/muse-py/` 下初始化 6 条占位示例提示词，确保开箱可运行；当你按下方步骤导入自有快照到 `p2/data/prompt_library.db` 后，将自动直连你的真实提示词库（只读模式）。
+
+### 方式二：仅启动零依赖 Python 调度台
 
 ```bash
 python3 p5/server.py          # http://127.0.0.1:18765
 ```
-
-集进度、四道确认门（可点批准/驳回）、镜头队列与渠道派单、渠道状态、提示词库检索、待确认事项、合片入口。首次运行会在 `p5/data/` 生成演示数据。
 
 ### mock 演示（不碰真实账号）
 
@@ -71,28 +89,30 @@ python3 features/demo.py      # 场景卡/封面/提示词包/声音锁定
 python3 p4/demo.py            # 合片导出演示成片
 ```
 
-### 提示词库数据
+### 导入你自己的提示词库快照
 
-仓库**不包含**任何提示词库数据文件（那是使用者自己的资产）。导入你自己的快照：
+公开仓库**不包含**任何用户私有提示词库数据文件。你可按以下两步导入自有数据（按内容哈希自动去重，可重复执行）：
 
 ```bash
+# 1) 如原始文件为 Muse 导出格式，可先无损转换为 P2 快照：
+python3 p2/convert_muse_export.py /path/to/muse_prompt_library.json p2/data/library_snapshot.json
+
+# 2) 导入本地 P2 SQLite 提示词库：
 cd p2
-python3 prompt_library.py import-snapshot /path/to/your_snapshot.json
+python3 prompt_library.py import-snapshot data/library_snapshot.json
 python3 prompt_library.py stats
 python3 prompt_library.py search 关键词
 ```
 
-快照格式与命令见 `p2/README.md`。导入按内容哈希去重，可重复执行。
+快照格式与命令见 `p2/README.md`。
 
 ### 接入 muse2api（真实生成）
 
 四步，全在你自己的机器上，凭据不经任何聊天/第三方：
 
 1. **跑 muse2api**：自行克隆并启动一个 muse2api 分支（如 yonglanws 纯协议版），在已登录 muse.ai 的浏览器里按其说明导入**你自己的一个账号**。
-2. **起适配层**：`p1/adapter.py`，用环境变量指向 muse2api：
-   `UPSTREAM_BASE_URL`、`UPSTREAM_API_KEY`、`UPSTREAM_ADMIN_KEY`（可选，探账号可用性）。
-   代码中出现的 `test-key` 只是本地 mock 占位，真实使用请通过环境变量设置你自己的 Key。
-3. **注册渠道**：在渠道调度层登记该渠道（名称、分支、适配层地址、能力、并发），Key 只存环境变量名（`--api-key-env`），不落库明文。探测通过后调度台可见。
+2. **起适配层**：`p1/adapter.py`，用环境变量指向 muse2api：`UPSTREAM_BASE_URL`、`UPSTREAM_API_KEY`、`UPSTREAM_ADMIN_KEY`（可选）。代码中出现的 `test-key` 只是本地 mock 占位，真实使用请通过环境变量设置你自己的 Key。
+3. **注册渠道**：在 `/channels` 页面或 `channels/` 命令行登记该渠道，Key 只存环境变量名（`api_key_env`），不落库明文。
 4. **先单镜验收**：跑一条提示词确认出片质量/耗时/额度，再放整集队列。超时不要重复提交，记任务 ID 查原任务。
 
 详细步骤见 `RUN-LOCAL.md` 与 `P1-LOGIN.md`。
@@ -103,4 +123,4 @@ python3 prompt_library.py search 关键词
 
 ## 许可证
 
-MIT，见 `LICENSE`。上游项目（infinite-canvas、muse2api 各分支）不在本仓库内，使用时请遵守其各自许可证与目标平台的服务条款。
+MIT，见根目录 `LICENSE`；`canvas-studio/` 内保留上游 `basketikun/infinite-canvas` 的 MIT 许可证（`canvas-studio/LICENSE`）。上游接口项目（`muse2api` 各分支）不在本仓库内，使用时请遵守各自许可证与目标平台的服务条款。

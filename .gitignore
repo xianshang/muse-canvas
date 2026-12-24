@@ -4,10 +4,15 @@ __pycache__/
 .venv/
 venv/
 
-# Node
+# Node & Build artifacts
 node_modules/
+dist/
+.vite/
+.turbo/
+coverage/
+*.tsbuildinfo
 
-# 本地数据与资产（用户资产，不进仓库）
+# 本地数据、运行日志与资产（用户数据，绝不进公开仓库）
 data/
 data-yonglanws/
 state/
@@ -15,18 +20,33 @@ assets/
 *.db
 *.sqlite
 *.sqlite3
+*.log
+*.pid
+*.vault
+*.enc
+
+# 私有提示词库导出与快照（使用者自行导入，不进仓库）
+library_snapshot.json
+muse_prompt_library.json
+muse_prompt_snapshot_p2.json
+*prompt_snapshot*.json
+*prompt_library*.json
 
 # 生成媒体
 *.mp4
 *.mov
 *.wav
 *.mp3
+*.tgz
+*.tar.gz
 # docs/images 下的演示图例外
 !docs/images/*.png
 
 # 凭据与本地配置
 .env
+.env.*
 *.key
+*.pem
 api_key
 cookie*.json
 session*.json
