@@ -25,12 +25,10 @@ if not exist "canvas-studio\node_modules" (
   popd
 )
 
-if not exist "canvas-studio\apps\cli\dist\index.js" (
-  echo [2/3] Building workstation...
-  pushd canvas-studio
-  call pnpm run build:cli || (popd & pause & exit /b 1)
-  popd
-)
+echo [2/3] Building workstation...
+pushd canvas-studio
+call pnpm run build:cli || (popd & pause & exit /b 1)
+popd
 
 echo [3/3] Starting Python bridge (127.0.0.1:%MUSE_PY_PORT%) and workstation (http://127.0.0.1:%PORT%) ...
 start "muse-canvas-python-bridge" /min python unified_bridge.py --host 127.0.0.1 --port %MUSE_PY_PORT% --data-dir "%PY_DATA_DIR%"
