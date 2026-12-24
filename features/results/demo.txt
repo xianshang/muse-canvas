@@ -1,0 +1,46 @@
+== 建项目（平安果）==
+project #1 《便利店门口的平安果》 6 镜头已绑纯提示词条目
+
+== 1. 场景卡：便利店门口夜景 ==
+建卡 便利店门口夜景 created_new=True
+锁定 v1 资产 asset_83bfe232c9ee610b
+已绑 6 镜头，拼词示例：
+  [场景：便利店门口夜景] 冬夜便利店门口，平安夜深夜，暖黄招牌光+路灯，清冷中带暖意。玻璃门透出暖光，街边灯串虚化成光斑，地面有薄霜反光。
+  关闭场景拼词后首行：冬夜便利店门口，女生捧着红苹果站在路灯下，呼出的白气散开，手机随手拍真人视频。…
+
+== 1b. 声音锁定 + 克隆 enroll（mock）==
+参考音频导入 asset_3e49c50f73929103 kind=audio 授权=仅个人
+克隆 enroll 成功 voice_id=mockvoice_db53b3ec0900 v1 授权=虚构音色（非真人）（mock，未做真实克隆）
+声音拼词：[声音：小满] 20岁出头女生，中高音、清亮，语速偏慢、停顿自然，普通话带一点南方口音，克制温柔、不夸张。（锁定 voice_id=mockvoice_db53b3ec0900 v1）
+合成对白资产 asset_e6771ef838e21c2f mock=True（mock 合成：正弦占位音，非真实克隆音色）
+对白轨计划 3 条：镜头2=tts_locked_voice；镜头4=keep_generated_audio；镜头5=tts_locked_voice
+
+== 2. 封面生成 ==
+竖屏封面 1080x1920 资产 asset_614560d10bde365f
+  底图来源 image-channel-mock:冬夜便利店门口，女生捧着红苹果，暖黄招牌光，电影感
+  文件 /home/hatch/workspace/projects/muse-canvas/features/results/cover-pinganguo-ep1-9x16.png
+方图封面 1080x1080 资产 asset_adcda02517ee826a
+
+== 3. 每集提示词包 ==
+JSON /home/hatch/workspace/projects/muse-canvas/features/results/prompt-packs/project1-ep1-prompt-pack.json
+Markdown /home/hatch/workspace/projects/muse-canvas/features/results/prompt-packs/project1-ep1-prompt-pack.md
+镜头 6 校验和 c17c11cd0b8a925f… 回读校验 ok=True
+
+== 4. 素材导入 ==
+导入 asset_596517ad3a83b146 kind=image 授权=可商用
+重复导入 deduplicated=True（sha256 去重）
+项目素材清单 3 条
+
+== 5. 待确认指派 ==
+待办 2 条，逾期 1 条
+  #2 确认小满定妆锁版 指派=和避 门=定妆锁版 截止=2026-12-24 22:34 ⚠逾期
+  #1 确认第1集出片（台词与口型同步） 指派=Alejandro 门=出片确认 截止=2026-12-25 23:34
+  门指派 定妆锁版 -> 和避（门状态 pending）
+  门指派 出片确认 -> Alejandro（门状态 pending）
+
+== MCP 新工具冒烟 ==
+MCP 工具总数 14：['search_prompts', 'create_episode', 'bind_shots', 'gate_status', 'approve_gate', 'reject_gate', 'run_queue', 'channel_status', 'compose_episode', 'project_status', 'scene_card', 'make_cover', 'export_prompt_pack', 'list_todos']
+scene_card show: 锁定 v1，绑镜头 6
+list_todos: pending=2 overdue=1
+export_prompt_pack: 校验 ok=True
+make_cover: 1080x1080 资产 asset_dfe5b460e35c10f6

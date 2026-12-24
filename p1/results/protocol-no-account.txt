@@ -1,0 +1,142 @@
+date_local=2026-12-24 15:02:33 UTC
+temp_data_dir=/tmp/muse2api-protocol-noaccount-jqyym5_i (removed after test; no account imported)
+driver=protocol host=127.0.0.1 port=18611; adapter_port=18711
+proxy_env_present=True
+
+yonglanws_process_started=True healthz_ok=True pid=6118
+
+## yonglanws healthz
+GET http://127.0.0.1:18611/healthz
+status=200 content_type=application/json elapsed_s=0.001 bytes=30
+{"ok":true,"version":"0.18.1"}
+
+## yonglanws models (authed)
+GET http://127.0.0.1:18611/v1/models
+status=200 content_type=application/json elapsed_s=0.014 bytes=360
+{"object":"list","data":[{"id":"muse-chat","object":"model","created":1798124554,"owned_by":"muse","shutdown_date":null,"kind":"chat"},{"id":"muse-image","object":"model","created":1798124554,"owned_by":"muse","shutdown_date":null,"kind":"image"},{"id":"muse-video","object":"model","created":1798124554,"owned_by":"muse","shutdown_date":null,"kind":"video"}]}
+
+## yonglanws models (no key)
+GET http://127.0.0.1:18611/v1/models
+status=401 content_type=application/json elapsed_s=0.001 bytes=118
+{"error":{"message":"invalid or missing API key","type":"authentication_error","param":null,"code":"invalid_api_key"}}
+
+## console root
+GET http://127.0.0.1:18611/
+status=200 content_type=text/html; charset=utf-8 elapsed_s=0.041 bytes=103622
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 48 36%22%3E%3Crect width=%2248%22 height=%2236%22 rx=%229%22 fill=%22%230064d4%22/%3E%3Cpath d=%22M7 27c2-8.5 4.7-12.8 7.6-12.8 2.9 0 3.2 8.6 6.3 8.6 2.9 0 3.2-9.4 6.5-9.4 2.9 0 3.2 8.8 6.1 8.8 2.2 0 3.1-4.4 5.8-4.4%2
+
+## admin status
+GET http://127.0.0.1:18611/admin/status
+status=200 content_type=application/json elapsed_s=0.002 bytes=305
+{"version":"0.18.1","driver":{"driver":"protocol","ok":true,"accounts":0,"connections":0,"connected":0,"threads":0},"capabilities":{"chat":true,"chat_images":true,"image":true,"image_edit":true,"video":true,"renew_session":true,"quota":false},"accounts":{"total":0,"available":0,"invalid":0,"inflight":0}}
+
+## admin accounts (expect empty)
+GET http://127.0.0.1:18611/admin/accounts
+status=200 content_type=application/json elapsed_s=0.001 bytes=11
+{"data":[]}
+
+## chat no account
+POST http://127.0.0.1:18611/v1/chat/completions
+status=503 content_type=application/json elapsed_s=0.008 bytes=114
+{"error":{"message":"no usable account in pool","type":"server_error","param":null,"code":"no_account_available"}}
+
+## images generations no account
+POST http://127.0.0.1:18611/v1/images/generations
+status=503 content_type=application/json elapsed_s=0.002 bytes=114
+{"error":{"message":"no usable account in pool","type":"server_error","param":null,"code":"no_account_available"}}
+
+## videos create no account
+POST http://127.0.0.1:18611/v1/videos
+status=200 content_type=application/json elapsed_s=0.002 bytes=310
+{"id":"video_eb66b20295bb4729","object":"video","created_at":1798124554,"completed_at":null,"expires_at":null,"status":"queued","progress":0,"model":"muse-video","prompt":"a cat walks across a room","remixed_from_video_id":null,"seconds":"5","size":"720x1280","error":null,"task_status":"queued","result":null}
+
+## videos poll created task
+GET http://127.0.0.1:18611/v1/videos/video_eb66b20295bb4729
+status=200 content_type=application/json elapsed_s=0.002 bytes=381
+{"id":"video_eb66b20295bb4729","object":"video","created_at":1798124554,"completed_at":1798124554,"expires_at":null,"status":"failed","progress":0,"model":"muse-video","prompt":"a cat walks across a room","remixed_from_video_id":null,"seconds":"5","size":"720x1280","error":{"code":"no_account_available","message":"no usable account in pool"},"task_status":"failed","result":null}
+
+adapter_process_started=True healthz_ok=True pid=6126
+
+## adapter healthz
+GET http://127.0.0.1:18711/healthz
+status=200 content_type=application/json elapsed_s=0.001 bytes=82
+{"ok": true, "adapter": "muse-canvas-p1", "upstream": "http://127.0.0.1:18611/v1"}
+
+## adapter models + capabilities
+GET http://127.0.0.1:18711/v1/models
+status=200 content_type=application/json elapsed_s=0.023 bytes=3486
+{"object": "list", "data": [{"id": "muse-chat", "object": "model", "created": 1798124554, "owned_by": "muse", "shutdown_date": null, "kind": "chat", "x_capabilities": {"provider": "yonglanws-muse2api", "chat": true, "responses": true, "images_generations": true, "images_edits_multipart": true, "images_edits_json_reference_images": true, "images_n_max": 10, "videos_json": true, "videos_multipart": true, "first_frame": true, "last_frame": false, "video_reference_images_max": 1, "seconds_range": [4, 30], "idempotency": "adapter-local", "cancel": "adapter-local", "notes": ["last_frame unsupported upstream: dropped with x_warnings", "video multi-reference: only first reference forwarded", "cancel is local: upstream task may still finish, polling stops", "no usable upstream account: generation will fail with auth_expired until an account is imported"], "account_available": false, "accounts_available_count": 0}}, {"id": "muse-image-2.0", "object": "model", "created": 1798124554, "owned_by": "muse", "shutdown_date": null, "kind": "image", "x_capabilities": {"provider": "yonglanws-muse2api", "chat": true, "responses": true, "images_generations": true, "images_edits_multipart": true, "images_edits_json_reference_images": true, "images_n_max": 10, "videos_json": true, "videos_multipart": true, "first_frame": true, "last_frame": false, "video_reference_images_max": 1, "seconds_range": [4, 30], "idempotency": "adapter-local", "cancel": "adapter-local", "notes": ["last_frame unsupported upstream: dropped with x_warnings", "video multi-reference: only first reference forwarded", "cancel is local: upstream task may still finish, polling stops", "no usable upstream account: generation will fail with auth_expired until an account is imported"], "account_available": false, "accounts_available_count": 0}}, {"id": "muse-video-2.0", "object": "model", "created": 1798124554, "owned_by": "muse", "shutdown_date": null, "kind": "video", "x_capabilities": {"provider": "yonglanws-muse2api", "c
+
+## adapter chat no account
+POST http://127.0.0.1:18711/v1/chat/completions
+status=503 content_type=application/json elapsed_s=0.002 bytes=158
+{"error": {"message": "no usable account in pool", "type": "server_error", "param": null, "code": "no_account_available"}, "x_error_category": "auth_expired"}
+
+## adapter images no account
+POST http://127.0.0.1:18711/v1/images/generations
+status=503 content_type=application/json elapsed_s=0.002 bytes=158
+{"error": {"message": "no usable account in pool", "type": "server_error", "param": null, "code": "no_account_available"}, "x_error_category": "auth_expired"}
+
+## adapter videos no account
+POST http://127.0.0.1:18711/v1/videos
+status=200 content_type=application/json elapsed_s=0.002 bytes=341
+{"id": "video_0f4b5124d6f946a7", "object": "video", "created_at": 1798124555, "completed_at": null, "expires_at": null, "status": "queued", "progress": 0, "model": "muse-video-2.0", "prompt": "a cat walks across a room", "remixed_from_video_id": null, "seconds": 5, "size": "720x1280", "error": null, "task_status": "queued", "result": null}
+
+## adapter videos poll (expect failed+auth_expired)
+GET http://127.0.0.1:18711/v1/videos/video_0f4b5124d6f946a7
+status=200 content_type=application/json elapsed_s=0.004 bytes=451
+{"id": "video_0f4b5124d6f946a7", "object": "video", "created_at": 1798124555, "completed_at": 1798124555, "expires_at": null, "status": "failed", "progress": 0, "model": "muse-video-2.0", "prompt": "a cat walks across a room", "remixed_from_video_id": null, "seconds": 5, "size": "720x1280", "error": {"code": "no_account_available", "message": "no usable account in pool"}, "task_status": "failed", "result": null, "x_error_category": "auth_expired"}
+
+## adapter stdout/stderr (keys redacted)
+adapter listening on http://127.0.0.1:18711 upstream=http://127.0.0.1:18611/v1
+GET /healthz
+GET /healthz
+GET /v1/models
+POST /v1/chat/completions
+POST /v1/images/generations
+POST /v1/videos
+GET /v1/videos/video_0f4b5124d6f946a7
+
+adapter_exit=-15
+
+## yonglanws stdout/stderr (keys redacted)
+INFO:     Started server process [6118]
+INFO:     Waiting for application startup.
+15:02:34 INFO    muse2api.accounts.pool: loaded 0 account(s)
+15:02:34 INFO    muse2api: muse2api 0.18.1 ready (driver=protocol)
+15:02:34 INFO    muse2api.accounts.keepalive: keepalive loop started (interval=600.0s)
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:18611 (Press CTRL+C to quit)
+muse2api listening on http://127.0.0.1:18611  (driver=protocol)
+INFO:     127.0.0.1:36582 - "GET /healthz HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36590 - "GET /healthz HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36592 - "GET /v1/models HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36596 - "GET /v1/models HTTP/1.1" 401 Unauthorized
+INFO:     127.0.0.1:36598 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36612 - "GET /admin/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36626 - "GET /admin/accounts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36628 - "POST /v1/chat/completions HTTP/1.1" 503 Service Unavailable
+INFO:     127.0.0.1:36636 - "POST /v1/images/generations HTTP/1.1" 503 Service Unavailable
+INFO:     127.0.0.1:36648 - "POST /v1/videos HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36658 - "GET /v1/videos/video_eb66b20295bb4729 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36668 - "GET /v1/models HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36676 - "GET /admin/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36688 - "POST /v1/chat/completions HTTP/1.1" 503 Service Unavailable
+INFO:     127.0.0.1:36696 - "POST /v1/images/generations HTTP/1.1" 503 Service Unavailable
+INFO:     127.0.0.1:36704 - "POST /v1/videos HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36710 - "GET /v1/videos/video_0f4b5124d6f946a7 HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [6118]
+
+yonglanws_exit=-15
+
+temp_data_files=['adapter-state/adapter.db', 'requests.db', 'tasks.json']
+temp_data_dir_removed=True

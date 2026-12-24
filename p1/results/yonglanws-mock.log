@@ -1,0 +1,104 @@
+INFO:     Started server process [5045]
+INFO:     Waiting for application startup.
+14:57:44 INFO    muse2api.accounts.pool: loaded 0 account(s)
+14:57:44 INFO    muse2api: muse2api 0.18.1 ready (driver=mock)
+14:57:44 INFO    muse2api.accounts.keepalive: keepalive loop started (interval=600.0s)
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:18611 (Press CTRL+C to quit)
+muse2api listening on http://127.0.0.1:18611  (driver=mock)
+INFO:     127.0.0.1:60058 - "GET /healthz HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60066 - "GET /healthz HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60082 - "GET /v1/models HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60098 - "GET /v1/models HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60112 - "GET /v1/models HTTP/1.1" 401 Unauthorized
+INFO:     127.0.0.1:60122 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33678 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33692 - "POST /v1/images/generations HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33698 - "POST /v1/images/edits HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33710 - "POST /v1/images/edits HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:33718 - "POST /v1/videos HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33730 - "POST /v1/videos HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33742 - "POST /v1/videos HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33746 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33748 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33764 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33770 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33774 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33782 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33790 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33794 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33802 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33804 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33814 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33822 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33830 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33840 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33846 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33848 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33864 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33876 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33888 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33902 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33918 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33924 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33926 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33940 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33950 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33954 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33958 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33970 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33976 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33980 - "GET /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:33996 - "GET /v1/videos/None/content HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:34012 - "POST /v1/videos HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:34022 - "DELETE /v1/videos/None HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:34032 - "GET /v1/videos/does-not-exist HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:34044 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34046 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34048 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34054 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58328 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58330 - "POST /v1/images/generations HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58338 - "POST /v1/images/generations HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58342 - "POST /v1/images/edits HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58354 - "POST /v1/images/edits HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58366 - "POST /v1/images/edits HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:58380 - "POST /v1/videos HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:58392 - "POST /v1/videos HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58406 - "POST /v1/videos HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58420 - "POST /v1/videos HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58422 - "POST /v1/videos HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58438 - "POST /v1/videos HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58450 - "POST /v1/videos HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58462 - "POST /v1/chat/completions HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:58468 - "POST /v1/videos HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:54350 - "POST /v1/videos HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54362 - "GET /v1/videos/video_3b3b37e13d774745 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54364 - "GET /v1/videos/video_3b3b37e13d774745 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54366 - "GET /v1/videos/video_3b3b37e13d774745/content HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54370 - "DELETE /v1/videos/video_3b3b37e13d774745 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54382 - "GET /v1/videos/video_3b3b37e13d774745 HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:54388 - "POST /v1/videos HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54402 - "DELETE /v1/videos/video_8486d3ae09214a66 HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:54416 - "GET /v1/videos/video_8486d3ae09214a66 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54424 - "POST /v1/responses HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51286 - "GET /v1/models HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51296 - "GET /v1/models HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51308 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51324 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51338 - "POST /v1/images/generations HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51354 - "POST /v1/images/edits HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51370 - "POST /v1/images/edits HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51386 - "POST /v1/videos HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51394 - "GET /v1/videos/video_b20d99cec9bd4db1 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51410 - "GET /v1/videos/video_b20d99cec9bd4db1/content HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51422 - "POST /v1/videos HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51436 - "GET /v1/videos/video_b29fdfd8ebc64cb8 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51440 - "GET /v1/videos/does-not-exist HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:51452 - "POST /v1/videos HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51462 - "POST /v1/videos HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51470 - "GET /v1/videos/video_10a23bb14e0e4cc4 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51474 - "GET /v1/videos/video_10a23bb14e0e4cc4/content HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51486 - "GET /v1/models HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51500 - "GET /v1/models HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37088 - "GET /healthz HTTP/1.1" 200 OK

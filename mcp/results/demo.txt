@@ -1,0 +1,55 @@
+== initialize ==
+protocol=2025-06-18 server={'name': 'muse-canvas-scheduler', 'version': '0.1.0'}
+ping -> {}
+
+== tools/list ==
+工具: search_prompts, create_episode, bind_shots, gate_status, approve_gate, reject_gate, run_queue, channel_status, compose_episode, project_status
+
+== search_prompts（真人纯提示词）==
+库总量 161，命中 6: #69 真人短视频·渔港新闻采访真实感；#68 真人短视频·黄杯子餐馆双人对白喜剧12秒；#67 真人短视频·妈妈厨房12镜证言30秒；#47 真人带货·小店新订单三镜头反应8秒；#24 纪实写实·渔港黄昏一镜到底10秒；#21 人像特写·85mm活人感面部特写5秒
+必须参考图候选: #130 深夜emo便利店独白
+
+== create_episode ==
+project=1 ep1 《便利店门口的平安果》 3场 6镜头 provider=rule-template-mock
+  镜头1 10.0s [小满] 冬夜便利店门口，女生捧着红苹果站在路灯下，呼出的白气散开，手机随手拍真人视频。
+  镜头2 8.0s [小满] 女生低头看手机又抬头望向街口，咬了咬下唇，近景微表情，皮肤毛孔自然无塑料感。
+  镜头3 8.0s [小满] 便利店货架通道第一视角，女生伸手从货架上拿起一颗红苹果，暖黄灯光，真实随手拍。
+  镜头4 12.0s [-] 深夜便利店独白式镜头，女生靠在货架边对镜头轻声说话，emo 氛围但克制。
+  镜头5 10.0s [小满] 男生气喘吁吁跑进画面，女生把平安果递过去，两人对视笑起来，手持镜头轻微晃动。
+  镜头6 8.0s [小满] 女生举起平安果对镜头自拍式收尾，背景是便利店招牌和街边灯串，笑容自然。
+
+== 未过门 run_queue 应被拒 ==
+isError category=gate_not_approved: 未过确认门，禁止批量生成：剧本定版(pending)、定妆锁版(pending)、分镜确认(pending)、出片确认(pending)
+
+== bind_shots（定妆占位锁定 + 逐镜头绑定）==
+定妆锁定: [{'character_name': '小满', 'asset_id': 'asset_8926bdac3ce9ac7f', 'version': 1, 'placeholder': True}]
+  镜头1 prompt=69 status=ready
+  镜头2 prompt=68 status=ready
+  镜头3 prompt=67 status=ready
+  镜头4 prompt=130 status=ready
+  镜头5 prompt=24 status=ready
+  镜头6 prompt=21 status=ready
+
+== approve 四道门（人工拍板 confirm=true）==
+  script（剧本定版）-> approved
+  look（定妆锁版）-> approved
+  storyboard（分镜确认）-> approved
+  release（出片确认）-> approved
+confirm=false 批准被拒: category=confirmation_required
+
+== run_queue（mock 双渠道派单）==
+completed=[1, 2, 3, 4, 5, 6] blocked=[] failed=[] stopped=None
+分渠道用量: {"A": {"submitted": 6, "completed": 6, "failed": 0, "waiting_quota": 0, "blocked": 0, "failovers": 0, "errors": {}}}
+
+== channel_status ==
+  A yonglanws status=available 并发=1 今日用量=6 能力 multi_ref=False last_frame=False
+  B czg status=available 并发=2 今日用量=0 能力 multi_ref=True last_frame=True
+
+== compose_episode ==
+成片 asset=asset_fe03976a698ac25c clips=6 probe={'duration': 18.0, 'width': 540, 'height': 960, 'video_codec': 'h264', 'audio_codec': 'aac', 'sample_rate': 48000, 'subtitle_streams': 1, 'size': 378476}
+
+== project_status ==
+{"project_id": 1, "total_shots": 6, "completed": 6, "failed": 0, "blocked": 0, "needs_prompt_fix": 0, "by_status": {"completed": 6}, "episodes": [1]}
+
+真实提示词库 tested=0（演示用副本，未污染）
+演示全链路通过 ✓

@@ -1,0 +1,24 @@
+PASS cut 总时长=9
+PASS xfade 总时长=8
+PASS 裁剪入出点时长=3
+PASS 转场>=镜头时长被拒
+PASS 字幕跳过空台词
+PASS 字幕时间轴对齐
+PASS 音源去重
+PASS 商用+署名放行并产出署名清单
+PASS 未知授权商用严格模式拦截
+PASS 仅个人授权商用拦截
+PASS 非严格模式违规转警告清单
+PASS 非商用未知授权只警告
+PASS 混音含 ducking sidechain
+PASS 混音含 loudnorm
+PASS 无BGM时仍归一响度
+PASS mock TTS 占位音轨
+PASS mock ASR+对齐
+PASS 成片时长≈3.5s
+PASS 成片分辨率 540x960
+PASS 成片有音轨 48k
+PASS 成片软字幕轨
+PASS manifest 来源清单
+
+22 passed, 0 failed

@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>muse-canvas 调度台</title>
+<style>
+  :root{--bg:#0f1420;--card:#182034;--line:#2a3550;--text:#e8ecf4;
+        --muted:#93a0ba;--accent:#e8b34b;--ok:#4cc38a;--bad:#e5534b;
+        --warn:#e8b34b;--chip:#232e49}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font-family:"Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif}
+  header{padding:18px 24px 6px;display:flex;gap:14px;align-items:baseline;
+         flex-wrap:wrap}
+  header h1{font-size:22px;margin:0}
+  .mock{background:var(--warn);color:#1a1405;border-radius:4px;
+        padding:2px 8px;font-size:12px;font-weight:700}
+  .sub{color:var(--muted);font-size:13px}
+  main{display:grid;grid-template-columns:repeat(auto-fit,minmax(430px,1fr));
+       gap:16px;padding:16px 24px 32px}
+  section{background:var(--card);border:1px solid var(--line);
+          border-radius:10px;padding:16px}
+  section.wide{grid-column:1/-1}
+  h2{font-size:16px;margin:0 0 12px;color:var(--accent)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{padding:6px 8px;border-bottom:1px solid var(--line);
+        text-align:left;vertical-align:top}
+  th{color:var(--muted);font-weight:600}
+  .chip{display:inline-block;background:var(--chip);border-radius:10px;
+        padding:1px 9px;font-size:12px;white-space:nowrap}
+  .st-approved,.st-completed,.st-available{color:var(--ok)}
+  .st-rejected,.st-failed,.st-blocked,.st-quota_exhausted,
+  .st-auth_expired{color:var(--bad)}
+  .st-pending,.st-ready,.st-busy,.st-waiting_quota{color:var(--warn)}
+  button{background:var(--chip);color:var(--text);border:1px solid var(--line);
+         border-radius:6px;padding:5px 12px;cursor:pointer;font-size:13px}
+  button:hover{border-color:var(--accent)}
+  button.primary{background:var(--accent);color:#1a1405;font-weight:700;
+                 border-color:var(--accent)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  input,select,textarea{background:#101828;color:var(--text);
+    border:1px solid var(--line);border-radius:6px;padding:6px 9px;
+    font-size:13px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+  .muted{color:var(--muted);font-size:12px}
+  .reason{color:var(--bad);font-size:12px}
+  .bar{height:8px;background:#101828;border-radius:4px;overflow:hidden;
+       min-width:110px}
+  .bar i{display:block;height:100%;background:var(--ok)}
+  .gates{display:flex;gap:10px;flex-wrap:wrap}
+  .gate{border:1px solid var(--line);border-radius:8px;padding:10px 12px;
+        flex:1;min-width:150px}
+  .gate .name{font-weight:700;margin-bottom:4px}
+  pre{background:#101828;border-radius:8px;padding:10px;font-size:12px;
+      white-space:pre-wrap;word-break:break-all;max-height:220px;
+      overflow:auto}
+  #toast{position:fixed;right:20px;bottom:20px;background:var(--chip);
+         border:1px solid var(--accent);border-radius:8px;padding:10px 16px;
+         display:none;max-width:60vw;font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <h1>muse-canvas 调度台</h1>
+  <span class="mock">MOCK 演示</span>
+  <span class="sub">统一调度入口：确认门 · 镜头队列 · 渠道派单 · 提示词库 · 待确认 · 合片
+    ｜ 真实账号未授权，生成走 mock 渠道 ｜ 画布（basketikun）管节点编辑，与本台并存</span>
+</header>
+<main>
+  <section class="wide"><h2>项目 / 集进度</h2><div id="projects">加载中…</div></section>
+
+  <section class="wide"><h2>四道确认门（当前集）</h2>
+    <div class="row"><label>集 <select id="episode"></select></label>
+      <span class="muted">驳回必须填修改意见；未过四门禁止跑队列</span></div>
+    <div class="gates" id="gates"></div>
+  </section>
+
+  <section class="wide"><h2>镜头队列</h2>
+    <div class="row">
+      <button class="primary" onclick="runQueue()">跑队列（mock 生成）</button>
+      <span class="muted">已完成镜头不重提；blocked 镜头显式标因，不静默降级</span>
+    </div>
+    <div id="shots"></div>
+  </section>
+
+  <section><h2>渠道状态</h2>
+    <div class="row"><button onclick="loadChannels(true)">探测渠道</button>
+      <span class="muted">额度耗尽停派告警，不换号续跑</span></div>
+    <div id="channels"></div>
+  </section>
+
+  <section><h2>待确认事项</h2><div id="todos"></div>
+    <div class="row">
+      <input id="todo-title" placeholder="新事项" size="22">
+      <input id="todo-assignee" placeholder="指派人" size="10">
+      <input id="todo-due" type="datetime-local">
+      <button onclick="addTodo()">新增</button>
+    </div>
+  </section>
+
+  <section class="wide"><h2>提示词库检索（真实库只读）</h2>
+    <div class="row">
+      <input id="kw" placeholder="关键词" size="18">
+      <select id="cat"><option value="">全部分类</option></select>
+      <select id="tag"><option value="">全部标签</option></select>
+      <select id="ref">
+        <option value="">全部三态</option>
+        <option value="none">纯提示词</option>
+        <option value="required">必须参考图</option>
+        <option value="optional">可选参考图</option>
+      </select>
+      <button class="primary" onclick="searchPrompts()">检索</button>
+      <span class="muted" id="prompt-stats"></span>
+    </div>
+    <div id="prompts"></div>
+  </section>
+
+  <section class="wide"><h2>合片</h2>
+    <div class="row">
+      <label>预设 <select id="preset">
+        <option value="preview">预览 540x960</option>
+        <option value="short_drama_9_16">竖屏短剧 1080x1920</option>
+        <option value="landscape_16_9">横屏 16:9</option>
+      </select></label>
+      <label><input type="checkbox" id="partial"> 允许部分合片（镜头未齐时）</label>
+      <button class="primary" onclick="compose()">触发合片</button>
+      <span class="muted">读已完成镜头真渲染（FFmpeg），成片入资产库；素材为 mock 占位</span>
+    </div>
+    <pre id="compose-out">尚未合片</pre>
+  </section>
+</main>
+<div id="toast"></div>
+<script>
+let PID=null, EP=1;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",
+  ">":"&gt;",'"':"&quot;"}[c]));
+function toast(msg){const t=$("toast");t.textContent=msg;t.style.display="block";
+  setTimeout(()=>t.style.display="none",4200);}
+async function api(path,opts){
+  const r=await fetch(path,opts);const d=await r.json();
+  if(!r.ok)throw new Error((d.error&&d.error.message)||r.status);
+  return d;}
+const post=(path,body)=>api(path,{method:"POST",
+  headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+
+async function loadAll(){
+  const ov=await api("/api/overview");
+  $("projects").innerHTML="<table><tr><th>项目</th><th>集</th><th>镜头进度</th>"+
+    "<th>状态分布</th><th>队列</th></tr>"+ov.projects.map(p=>{
+      const pr=p.progress,pct=pr.total_shots?
+        Math.round(100*pr.completed/pr.total_shots):0;
+      return `<tr><td><b>${esc(p.title)}</b><div class="muted">${esc(p.brief)}</div></td>
+      <td>${pr.episodes.map(e=>"第"+e+"集").join("、")}</td>
+      <td>${pr.completed}/${pr.total_shots}<div class="bar"><i style="width:${pct}%"></i></div></td>
+      <td>${Object.entries(pr.by_status).map(([k,v])=>
+        `<span class="chip st-${k}">${k} ${v}</span>`).join(" ")}</td>
+      <td>${esc(p.queue_state)} ${esc(p.queue_note)}</td></tr>`;}).join("")+"</table>";
+  if(ov.projects.length&&PID===null)PID=ov.projects[0].id;
+  const eps=ov.projects.find(p=>p.id===PID)?.progress.episodes||[1];
+  $("episode").innerHTML=eps.map(e=>`<option value="${e}">第${e}集</option>`).join("");
+  $("episode").value=EP;
+  await Promise.all([loadProject(),loadChannels(false),loadTodos(),loadMeta()]);
+}
+async function loadProject(){
+  if(PID===null)return;
+  const v=await api("/api/projects/"+PID);
+  const gates=v.gates.filter(g=>g.episode===EP);
+  $("gates").innerHTML=gates.map(g=>`<div class="gate">
+    <div class="name">${esc(g.label)}</div>
+    <div class="st-${g.status}">${esc(g.status)}</div>
+    <div class="muted">${esc(g.note||"")}</div>
+    <div class="row">
+      <button ${g.status!=="pending"?"disabled":""}
+        onclick="gateAction('${g.gate}','approve')">批准</button>
+      <button ${g.status!=="pending"?"disabled":""}
+        onclick="gateAction('${g.gate}','reject')">驳回</button>
+      <button ${g.status!=="rejected"?"disabled":""}
+        onclick="gateAction('${g.gate}','resubmit')">重新提交</button>
+    </div></div>`).join("");
+  const shots=v.shots.filter(s=>s.episode===EP);
+  $("shots").innerHTML="<table><tr><th>#</th><th>镜头</th><th>状态</th>"+
+    "<th>绑定提示词</th><th>渠道派单</th><th>资产/任务</th></tr>"+
+    shots.map(s=>`<tr><td>${s.id}</td>
+      <td>${esc(s.description)}<div class="muted">${esc(s.dialogue)} · ${s.seconds}s · ${esc(s.character_name)}</div>
+      ${s.blocked_reason?`<div class="reason">${esc(s.blocked_reason)}</div>`:""}</td>
+      <td><span class="chip st-${s.status}">${esc(s.status)}</span></td>
+      <td>${esc(s.prompt_title)}<div class="muted">${esc(s.ref_label)}</div></td>
+      <td>${s.channel_id?("渠道 "+esc(s.channel_id)):"未派单"}</td>
+      <td class="muted">${esc(s.asset_id||s.task_id||"—")}</td></tr>`).join("")+"</table>";
+}
+async function gateAction(gate,action){
+  let note="";
+  if(action==="reject"){note=prompt("驳回修改意见（必填）：")||"";
+    if(!note.trim())return toast("驳回必须填修改意见");}
+  else if(action==="approve"){note=prompt("批准备注（可空）：")||"";}
+  try{await post("/api/gates",{project_id:PID,episode:EP,gate,action,note});
+    toast("确认门已更新");loadAll();}
+  catch(e){toast("失败："+e.message);}
+}
+async function runQueue(){
+  try{const s=await post("/api/run",{project_id:PID,episode:EP});
+    toast(`队列完成：completed ${s.completed.length}，blocked ${s.blocked.length}`+
+      (s.stopped?`，停派 ${s.stopped.category}`:""));loadAll();}
+  catch(e){toast("跑队列失败："+e.message);}
+}
+async function loadChannels(probe){
+  const d=await api("/api/channels"+(probe?"?probe=1":""));
+  $("channels").innerHTML="<table><tr><th>渠道</th><th>能力</th><th>健康</th>"+
+    "<th>并发</th><th>今日记账</th></tr>"+d.channels.map(c=>{
+      const u=d.usage.channels[c.id]||{};
+      const caps=c.capabilities;
+      return `<tr><td><b>${esc(c.id)} · ${esc(c.name)}</b>
+        <div class="muted">${esc(c.branch)}</div></td>
+      <td class="muted">${caps.multi_reference?"多参考图":"单参考"}${caps.last_frame?" · 尾帧":""} · n≤${caps.max_n} · ${caps.seconds_min}-${caps.seconds_max}s</td>
+      <td><span class="chip st-${c.effective_status}">${esc(c.effective_status)}</span>
+        <div class="muted">${esc(c.status_note||"")}</div></td>
+      <td>${c.in_flight}/${c.concurrency}</td>
+      <td class="muted">提交 ${u.submitted||0} · 完成 ${u.completed||0} · 改派 ${u.failovers||0} · 待额度 ${u.waiting_quota||0}</td></tr>`;}).join("")+
+    `</table><div class="muted">${esc(d.note)}</div>`;
+}
+async function loadTodos(){
+  const d=await api("/api/todos");
+  $("todos").innerHTML=`<div class="muted">待拍板 ${d.pending} · 逾期 ${d.overdue}</div>`+
+   "<table><tr><th>事项</th><th>指派/截止</th><th>状态</th><th></th></tr>"+
+   d.todos.map(t=>`<tr><td>${esc(t.title)}
+     <div class="muted">${t.project_id?("项目"+t.project_id+" 第"+t.episode+"集"):""} ${esc(t.gate_label||"")} ${esc(t.note||"")}</div></td>
+     <td>${esc(t.assignee)}<div class="${t.overdue?"reason":"muted"}">${esc(t.due_text)}${t.overdue?"（逾期）":""}</div></td>
+     <td class="st-${t.status==="pending"?"pending":t.status}">${esc(t.status)}</td>
+     <td>${t.status==="pending"?
+       `<button onclick="decideTodo(${t.id},'approved')">批准</button>
+        <button onclick="decideTodo(${t.id},'rejected')">驳回</button>`:""}</td></tr>`).join("")+"</table>";
+}
+async function addTodo(){
+  const due=$("todo-due").value;
+  try{await post("/api/todos",{title:$("todo-title").value,
+    assignee:$("todo-assignee").value,project_id:PID,episode:EP,
+    due_at:due?due.replace("T"," "):null});
+    $("todo-title").value="";loadTodos();}
+  catch(e){toast("新增失败："+e.message);}
+}
+async function decideTodo(id,status){
+  try{await post(`/api/todos/${id}/decide`,{status});loadTodos();}
+  catch(e){toast("拍板失败："+e.message);}
+}
+async function loadMeta(){
+  const m=await api("/api/prompts/meta");
+  $("prompt-stats").textContent=`共 ${m.stats.total} 条 · 纯提示词 ${m.stats.by_ref_requirement.none||0}`+
+    ` · 必须参考图 ${m.stats.by_ref_requirement.required||0}`+
+    ` · 可选 ${m.stats.by_ref_requirement.optional||0} · tested ${m.stats.tested}（只读直连）`;
+  $("cat").innerHTML='<option value="">全部分类</option>'+
+    m.categories.map(c=>`<option>${esc(c)}</option>`).join("");
+  $("tag").innerHTML='<option value="">全部标签</option>'+
+    m.tags.map(t=>`<option>${esc(t)}</option>`).join("");
+  searchPrompts();
+}
+async function searchPrompts(){
+  const q=new URLSearchParams({keyword:$("kw").value,category:$("cat").value,
+    tag:$("tag").value,ref:$("ref").value,limit:30});
+  const d=await api("/api/prompts?"+q);
+  $("prompts").innerHTML=`<div class="muted">命中 ${d.count} 条（显示上限 30）</div>`+
+   "<table><tr><th>标题</th><th>分类/标签</th><th>三态</th><th>时长</th></tr>"+
+   d.prompts.map(p=>`<tr><td>${esc(p.title)}</td>
+     <td class="muted">${esc(p.category)} · ${esc(p.tags)}</td>
+     <td>${esc(p.ref_label)}</td><td>${esc(p.duration_text||p.duration_seconds||"")}</td></tr>`).join("")+"</table>";
+}
+async function compose(){
+  $("compose-out").textContent="合片渲染中…";
+  try{const d=await post("/api/compose",{project_id:PID,episode:EP,
+      preset:$("preset").value,allow_partial:$("partial").checked});
+    $("compose-out").textContent=JSON.stringify(d,null,2);loadAll();}
+  catch(e){$("compose-out").textContent="合片失败："+e.message;}
+}
+$("episode").onchange=e=>{EP=+e.target.value;loadProject();};
+loadAll().catch(e=>toast("加载失败："+e.message));
+</script>
+</body>
+</html>

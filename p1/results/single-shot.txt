@@ -1,0 +1,6 @@
+created status=200 id=video_10a23bb14e0e4cc4 state=queued seconds=10 warnings=None
+idempotent_replay_same_task=True
+poll0 status=completed progress=100
+content bytes=16 head=b'\x00\x00\x00\x18ftypmp42mock'
+asset={"id": "asset_6e4af70508766c98", "sha256": "6e4af70508766c98c73cdeda3fb6db842daae6a134cb6ff1656c7f617614f116", "kind": "video", "filename": "video_10a23bb14e0e4cc4.mp4", "mime": "video/mp4", "size": 16, "prompt": "手机随手拍真人视频，9:16竖屏。冬夜便利店门口，年轻女生捧着一颗红苹果对镜头笑，呼出的白气在路灯下散开。0-3秒她低头看苹果，4-7秒抬头看镜头说话，8-10秒把苹果递向镜头。皮肤毛孔自然，无塑料感，手持轻微晃动，真实环境音。", "model": "muse-video-2.0", "params": {"seconds": 10, "size": "720x1280", "idempotency_key": "single-shot-2d993b7cc0e8"}, "task_id": "video_10a23bb14e0e4cc4", "source": "adapter:yonglanws-mock", "created": 1798124331.3024015, "path": "/home/hatch/workspace/projects/muse-canvas/p1/assets/files/6e/6e4af70508766c98c73cdeda3fb6db842daae6a134cb6ff1656c7f617614f116.mp4", "deduplicated": false}
+asset_query_back ok=True path_exists=True

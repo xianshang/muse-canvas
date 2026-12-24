@@ -1,0 +1,20 @@
+{
+  "total": 161,
+  "self_built": 91,
+  "auto_collected": 5,
+  "builtin_template": 65,
+  "local": 0,
+  "by_ref_requirement": {
+    "none": 79,
+    "optional": 1,
+    "required": 81
+  },
+  "by_provenance": {
+    "adapted_template": 52,
+    "auto_generated": 5,
+    "builtin_template": 65,
+    "creator_original": 26,
+    "unknown": 13
+  },
+  "tested": 0
+}

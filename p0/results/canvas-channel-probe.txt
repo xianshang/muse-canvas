@@ -1,0 +1,4 @@
+PASS canvas_channel baseUrl=http://127.0.0.1:18701 endpoint=http://127.0.0.1:18701/v1/models models=["muse-chat","muse-image-2.0","muse-video-2.0"]
+PASS canvas_channel baseUrl=http://127.0.0.1:18701/v1 endpoint=http://127.0.0.1:18701/v1/models models=["muse-chat","muse-image-2.0","muse-video-2.0"]
+[channels] model list request failed { status: 401, code: 'ERR_BAD_REQUEST' }
+PASS canvas_channel_wrong_key error=无法获取模型列表，请检查分组密钥和访问权限。

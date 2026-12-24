@@ -1,0 +1,322 @@
+提示词库副本条目: {'total': 161, 'self_built': 91, 'auto_collected': 5, 'builtin_template': 65, 'local': 0, 'by_ref_requirement': {'none': 79, 'optional': 1, 'required': 81}, 'by_provenance': {'adapted_template': 52, 'auto_generated': 5, 'builtin_template': 65, 'creator_original': 26, 'unknown': 13}, 'tested': 0}
+mock 上游 + p1 适配层已启动（无真实账号）
+
+$ orchestrator.py create 平安夜，女生在便利店门口捧着平安果等人
+project #1 《便利店门口的平安果》 provider=rule-template-mock（规则+模板，非真实 LLM）
+  第1场 冬夜便利店门口：平安夜，小满捧着平安果在便利店门口等迟到的人。
+  第2场 便利店内·货架通道：她进店避寒，在货架间又买了一颗平安果。
+  第3场 便利店门口·街边：男生跑着赶到，她把平安果递向镜头方向的他。
+  shot #1 ep1 10.0s [小满] 冬夜便利店门口，女生捧着红苹果站在路灯下，呼出的白气散开，手机随手拍真人视频。
+  shot #2 ep1 8.0s [小满] 女生低头看手机又抬头望向街口，咬了咬下唇，近景微表情，皮肤毛孔自然无塑料感。
+  shot #3 ep1 8.0s [小满] 便利店货架通道第一视角，女生伸手从货架上拿起一颗红苹果，暖黄灯光，真实随手拍。
+  shot #4 ep1 12.0s [-] 深夜便利店独白式镜头，女生靠在货架边对镜头轻声说话，emo 氛围但克制。
+  shot #5 ep1 10.0s [小满] 男生气喘吁吁跑进画面，女生把平安果递过去，两人对视笑起来，手持镜头轻微晃动。
+  shot #6 ep1 8.0s [小满] 女生举起平安果对镜头自拍式收尾，背景是便利店招牌和街边灯串，笑容自然。
+{
+  "project_id": 1,
+  "total_shots": 6,
+  "completed": 0,
+  "failed": 0,
+  "blocked": 0,
+  "needs_prompt_fix": 0,
+  "by_status": {
+    "pending_binding": 6
+  },
+  "episodes": [
+    1
+  ]
+}
+
+$ orchestrator.py recommend 1
+[
+  {
+    "prompt_id": 66,
+    "title": "真人短视频·夜市街头采访10秒",
+    "category": "真人口播",
+    "ref_requirement": "required",
+    "duration_seconds": 10.0,
+    "score": 4,
+    "matched": [
+      "真人",
+      "夜"
+    ]
+  },
+  {
+    "prompt_id": 18,
+    "title": "剧情短剧·雨夜咖啡馆发现真相30秒",
+    "category": "剧情短剧",
+    "ref_requirement": "required",
+    "duration_seconds": 30.0,
+    "score": 3,
+    "matched": [
+      "真人",
+      "夜"
+    ]
+  },
+  {
+    "prompt_id": 13,
+    "title": "宠物萌宠·雨夜给流浪猫撑伞15秒",
+    "category": "宠物萌宠",
+    "ref_requirement": "none",
+    "duration_seconds": 15.0,
+    "score": 3,
+    "matched": [
+      "真人",
+      "夜"
+    ]
+  },
+  {
+    "prompt_id": 80,
+    "title": "真人短视频·创始人对镜口播15秒",
+    "category": "真人口播",
+    "ref_requirement": "required",
+    "duration_seconds": 15.0,
+    "score": 2,
+    "matched": [
+      "真人"
+    ]
+  },
+  {
+    "prompt_id": 79,
+    "title": "真人短视频·UGC带货演示15秒",
+    "category": "真人带货",
+    "ref_requirement": "required",
+    "duration_seconds": 15.0,
+    "score": 2,
+    "matched": [
+      "真人"
+    ]
+  }
+]
+
+绑定选择: pure=[69, 68, 67, 47] required=#130「深夜emo便利店独白」 optional=#7「纪实写实·摩天轮男生自拍女生靠肩10秒」
+
+$ orchestrator.py bind 1 69
+shot #1 prompt_id=69 status=ready
+
+$ orchestrator.py bind 2 68
+shot #2 prompt_id=68 status=ready
+
+$ orchestrator.py bind 3 67
+shot #3 prompt_id=67 status=ready
+
+$ orchestrator.py bind 5 47
+shot #5 prompt_id=47 status=ready
+
+$ orchestrator.py bind 4 130
+shot #4 prompt_id=130 status=blocked blocked_reason=条目「深夜emo便利店独白」必须参考图：角色「未指定」无定妆锁定版，也未绑定资产ID，镜头 blocked
+
+$ orchestrator.py bind 6 7
+shot #6 prompt_id=7 status=ready
+
+$ orchestrator.py gates 1
+ep1 script（剧本定版） = pending
+ep1 look（定妆锁版） = pending
+ep1 storyboard（分镜确认） = pending
+ep1 release（出片确认） = pending
+
+$ orchestrator.py run 1
+ERROR: 未过确认门 ['剧本定版', '定妆锁版', '分镜确认', '出片确认']，禁止批量生成
+
+$ orchestrator.py approve 1 script --note 3场6镜头定版
+gate script（剧本定版）ep1 -> approved
+
+$ orchestrator.py approve 1 look
+ERROR: 定妆锁版未完成：角色 ['小满'] 无锁定定妆版，先在提示词库 lock_look 再批准
+
+定妆锁定: 小满 v1 asset=asset_b5e1cfc490075646
+
+$ orchestrator.py approve 1 look --note 小满定妆 v1 锁定
+gate look（定妆锁版）ep1 -> approved
+
+$ orchestrator.py approve 1 storyboard --note 6镜头绑定确认（1镜头blocked待补资产）
+gate storyboard（分镜确认）ep1 -> approved
+
+$ orchestrator.py approve 1 release --note mock 出片
+gate release（出片确认）ep1 -> approved
+
+$ orchestrator.py run 1
+{
+  "completed": [
+    1,
+    2,
+    3,
+    5,
+    6
+  ],
+  "blocked": [
+    {
+      "shot_id": 4,
+      "reason": "条目「深夜emo便利店独白」必须参考图：角色「未指定」无定妆锁定版，也未绑定资产ID，镜头 blocked"
+    }
+  ],
+  "failed": [],
+  "needs_prompt_fix": [],
+  "stopped": null,
+  "skipped_completed": [],
+  "progress": {
+    "project_id": 1,
+    "total_shots": 6,
+    "completed": 5,
+    "failed": 0,
+    "blocked": 1,
+    "needs_prompt_fix": 0,
+    "by_status": {
+      "completed": 5,
+      "blocked": 1
+    },
+    "episodes": [
+      1
+    ]
+  }
+}
+
+$ orchestrator.py progress 1
+{
+  "project_id": 1,
+  "total_shots": 6,
+  "completed": 5,
+  "failed": 0,
+  "blocked": 1,
+  "needs_prompt_fix": 0,
+  "by_status": {
+    "completed": 5,
+    "blocked": 1
+  },
+  "episodes": [
+    1
+  ]
+}
+
+补绑定参考图资产 asset_bd9fc2b368eb5084 给 blocked 镜头 4
+
+$ orchestrator.py bind-asset 4 asset_bd9fc2b368eb5084
+shot #4 ref_asset=asset_bd9fc2b368eb5084 status=ready
+
+$ orchestrator.py run 1
+{
+  "completed": [
+    4
+  ],
+  "blocked": [],
+  "failed": [],
+  "needs_prompt_fix": [],
+  "stopped": null,
+  "skipped_completed": [
+    1,
+    2,
+    3,
+    5,
+    6
+  ],
+  "progress": {
+    "project_id": 1,
+    "total_shots": 6,
+    "completed": 6,
+    "failed": 0,
+    "blocked": 0,
+    "needs_prompt_fix": 0,
+    "by_status": {
+      "completed": 6
+    },
+    "episodes": [
+      1
+    ]
+  }
+}
+
+$ orchestrator.py progress 1
+{
+  "project_id": 1,
+  "total_shots": 6,
+  "completed": 6,
+  "failed": 0,
+  "blocked": 0,
+  "needs_prompt_fix": 0,
+  "by_status": {
+    "completed": 6
+  },
+  "episodes": [
+    1
+  ]
+}
+
+$ orchestrator.py append 1 第二天清晨，两人在便利店分吃平安果，约定明年再见
+{
+  "project_id": 1,
+  "episode": 2,
+  "scenes": 1,
+  "shots": 2,
+  "reused_bindings": [
+    {
+      "shot_id": 7,
+      "prompt_id": 7,
+      "character": "小满"
+    },
+    {
+      "shot_id": 8,
+      "prompt_id": 7,
+      "character": "小满"
+    }
+  ]
+}
+
+$ orchestrator.py approve 1 script --episode 2 --note 续写集确认
+gate script（剧本定版）ep2 -> approved
+
+$ orchestrator.py approve 1 look --episode 2 --note 续写集确认
+gate look（定妆锁版）ep2 -> approved
+
+$ orchestrator.py approve 1 storyboard --episode 2 --note 续写集确认
+gate storyboard（分镜确认）ep2 -> approved
+
+$ orchestrator.py approve 1 release --episode 2 --note 续写集确认
+gate release（出片确认）ep2 -> approved
+
+$ orchestrator.py run 1 --episode 2
+{
+  "completed": [
+    7,
+    8
+  ],
+  "blocked": [],
+  "failed": [],
+  "needs_prompt_fix": [],
+  "stopped": null,
+  "skipped_completed": [],
+  "progress": {
+    "project_id": 1,
+    "total_shots": 8,
+    "completed": 8,
+    "failed": 0,
+    "blocked": 0,
+    "needs_prompt_fix": 0,
+    "by_status": {
+      "completed": 8
+    },
+    "episodes": [
+      1,
+      2
+    ]
+  }
+}
+
+$ orchestrator.py progress 1
+{
+  "project_id": 1,
+  "total_shots": 8,
+  "completed": 8,
+  "failed": 0,
+  "blocked": 0,
+  "needs_prompt_fix": 0,
+  "by_status": {
+    "completed": 8
+  },
+  "episodes": [
+    1,
+    2
+  ]
+}
+
+回写后提示词库副本: tested=6 条（真实库未动）; 资产库共 3 个资产
+DEMO OK

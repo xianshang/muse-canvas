@@ -1,0 +1,72 @@
+== 探测 ==
+probe A: healthz=200 models=200 account_available=True status=available
+probe B: healthz=200 models=200 account_available=True status=available
+
+== 一集 6 镜头分流（提交后不立即轮询，观察并发/亲和）==
+镜头1: HTTP 200 -> 渠道 A (负载 in_flight=0/1) task=A-yonglanws-task-1 completed
+镜头2: HTTP 200 -> 渠道 A (同集亲和; 负载 in_flight=0/1) task=A-yonglanws-task-2 completed
+镜头3: HTTP 200 -> 渠道 B (多参考图能力匹配; 负载 in_flight=0/2) task=B-czg-task-1 completed
+镜头4: HTTP 200 -> 渠道 B (尾帧能力匹配; 负载 in_flight=0/2) task=B-czg-task-2 completed
+镜头5: HTTP 200 -> 渠道 A (同集亲和; 负载 in_flight=0/1) task=A-yonglanws-task-3 completed
+镜头6: HTTP 200 -> 渠道 B (多参考图能力匹配; 负载 in_flight=0/2) task=B-czg-task-3 completed
+说明: 纯提示词/单参考镜头1/2/5 同集亲和走 A；多参考图/尾帧镜头3/4/6 能力要求只能 B。
+
+== 并发上限（只派单不释放）==
+占用1 -> A；占用2 -> B（A 并发1 已满，改派 B）
+
+== A 中途 down：探测摘除 + 故障改派 ==
+probe A: healthz=503 status=down（已摘除）
+镜头7(纯提示词): -> 渠道 B task=B-czg-task-4
+A 恢复后 probe: status=available（自动回池）
+
+== 提交时 auth_expired 改派（幂等键不变）==
+镜头8: HTTP 200 -> 渠道 B task=B-czg-task-5；A 状态=auth_expired
+
+== quota_exhausted：停派+告警+留队列，不换号续跑 ==
+镜头9(多参考图,只能B): HTTP 429 category=quota_exhausted waiting_quota=True
+[ALERT] 渠道 B 额度耗尽，已停派；任务 9 进入 waiting_quota，等恢复，不换号续跑
+B 状态=quota_exhausted（停派）；任务未改派 A（A 无多参考能力，且不以绕额度为目的轮换）
+镜头10(多参考图): HTTP 503 blocked=True reason=无渠道可接: A(不支持多参考图), B(status=quota_exhausted)
+人工/定时恢复 B 后可继续派单（演示中手动 clear）
+
+== 分渠道用量汇总 ==
+{
+  "day": "2026-12-24",
+  "channels": {
+    "(none)": {
+      "submitted": 0,
+      "completed": 0,
+      "failed": 0,
+      "waiting_quota": 0,
+      "blocked": 1,
+      "failovers": 0,
+      "errors": {}
+    },
+    "A": {
+      "submitted": 3,
+      "completed": 3,
+      "failed": 1,
+      "waiting_quota": 0,
+      "blocked": 0,
+      "failovers": 1,
+      "errors": {
+        "auth_expired": 2
+      }
+    },
+    "B": {
+      "submitted": 5,
+      "completed": 5,
+      "failed": 0,
+      "waiting_quota": 1,
+      "blocked": 0,
+      "failovers": 0,
+      "errors": {
+        "quota_exhausted": 1
+      }
+    }
+  }
+}
+
+== 渠道状态 ==
+A yonglanws status=available in_flight=0/1 today_usage=3
+B czg status=available in_flight=0/2 today_usage=5

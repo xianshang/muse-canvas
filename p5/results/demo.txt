@@ -1,0 +1,14 @@
+服务启动 http://127.0.0.1:18767（一条命令：python3 p5/server.py）
+GET /api/overview -> 项目「便利店门口的平安果」 提示词 161 条 待办 2（逾期 1）
+驳回不填意见 -> 400 驳回必须填修改意见（note 不能为空）
+批准 storyboard -> 200 approved
+批准 release -> 200 approved
+POST /api/run -> completed [1, 2, 3, 5, 6] blocked [4] skipped []
+渠道 A yonglanws 实例（mock） available 并发 0/1 记账 {'submitted': 5, 'completed': 5, 'failed': 0, 'waiting_quota': 0, 'blocked': 0, 'failovers': 0, 'errors': {}}
+渠道 B czg 实例（mock） available 并发 0/2 记账 {}
+提示词检索 真人+纯提示词 -> 命中 5 条，首条「真人短视频·渔港新闻采访真实感」
+待确认 2 条，逾期 1 条
+POST /api/compose -> asset asset_be01d24c2381a776 clips 5 时长 15.0s 输出 /home/hatch/workspace/projects/muse-canvas/p5/data/compose/project1-ep1-preview.mp4
+界面示意图（PIL 绘制，非浏览器截图）: /home/hatch/workspace/projects/muse-canvas/p5/results/console-mockup.png
+DEMO OK
+服务已停止（验证完即停，省内存）
