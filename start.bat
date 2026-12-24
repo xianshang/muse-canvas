@@ -9,8 +9,11 @@ set DATA_DIR=%CD%\data
 set PY_DATA_DIR=%DATA_DIR%\muse-py
 
 where node >nul 2>nul || (echo [错误] 未检测到 Node.js，请安装 Node 22+ 后重试 & pause & exit /b 1)
-where pnpm >nul 2>nul || (echo [错误] 未检测到 pnpm，请先运行 corepack enable 或 npm i -g pnpm & pause & exit /b 1)
+where pnpm >nul 2>nul || (echo [错误] 未检测到 pnpm，请先运行 npm i -g pnpm & pause & exit /b 1)
 where python >nul 2>nul || (echo [错误] 未检测到 Python，请安装 Python 3.10+ 并勾选 Add to PATH & pause & exit /b 1)
+
+python -c "import PIL" >nul 2>nul || (echo [提示] 安装 Pillow（封面生成依赖）... & python -m pip install --quiet pillow)
+where ffmpeg >nul 2>nul || echo [提示] 未检测到 ffmpeg，合片功能不可用，其余功能正常
 
 if not exist "%DATA_DIR%" mkdir "%DATA_DIR%"
 if not exist "%PY_DATA_DIR%" mkdir "%PY_DATA_DIR%"

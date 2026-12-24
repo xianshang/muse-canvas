@@ -7,8 +7,6 @@
 @import "@rc-component/image/assets/index.css";
 @import "../components/ui/image-preview-group.css";
 @import "../components/ui/list-pagination.css";
-@import "../pages/assets/asset-list.css";
-@import "../pages/assets/asset-editor.css";
 @source "../../node_modules/streamdown/dist/*.js";
 @source "../";
 @source "../../../plugin-sdk/src/ui";
