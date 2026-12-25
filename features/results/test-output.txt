@@ -1,0 +1,50 @@
+ok 场景卡创建
+ok 场景锁定 v1
+ok 场景换版 v2+历史
+ok 绑镜头快照版本
+ok 拼词含场景片段
+ok 拼词可关闭场景
+ok 场景关联提示词条目
+ok 不存在场景卡报错
+ok 必须参考图镜头先 blocked
+ok 场景参考图作绑定来源放行
+ok 克隆未声明授权拒绝
+ok 克隆缺参考文本拒绝
+ok 克隆参考非音频拒绝
+ok 克隆 enroll 锁定 voice_id
+ok 声音拼词
+ok 实例化拼入声音描述
+ok 声音拼词可关闭
+ok 克隆合成对白入资产库
+ok 对白轨计划锁定/原声分流
+ok 声音换版历史
+ok 无锁定档案合成拒绝
+ok 竖屏封面 1080x1920
+ok 封面文件真实尺寸
+ok 方图封面占位标注
+ok 封面清单关联集
+ok 封面尺寸枚举校验
+ok 提示词包导出校验通过
+ok 提示词包字段齐全
+ok 提示词包 Markdown 内容
+ok 提示词包篡改检出
+ok 素材导入
+ok 素材 sha256 去重
+ok 不支持类型拒绝
+ok 授权枚举校验
+ok kind 不一致拒绝
+ok 素材按项目列表
+ok 指派创建+门衔接
+ok 待办逾期标记
+ok 指派拍板
+ok 重复拍板拒绝
+ok 按指派人筛选
+ok MCP 工具数 14
+ok MCP scene_card create
+ok MCP scene_card lock 占位标注
+ok MCP scene_card bind
+ok MCP make_cover
+ok MCP export_prompt_pack
+ok MCP list_todos
+ok MCP scene_card lock 缺资产拒绝
+49/49 passed

@@ -1,0 +1,121 @@
+{
+  "title": "平安果(演示合片)",
+  "episode": 1,
+  "preset": "preview",
+  "preset_config": {
+    "width": 540,
+    "height": 960,
+    "fps": 30,
+    "crf": 28,
+    "audio_bitrate": "96k"
+  },
+  "subtitle_mode": "soft",
+  "schedule": [
+    {
+      "index": 0,
+      "start": 0.0,
+      "duration": 3.0
+    },
+    {
+      "index": 1,
+      "start": 3.0,
+      "duration": 3.0
+    },
+    {
+      "index": 2,
+      "start": 5.5,
+      "duration": 3.0
+    },
+    {
+      "index": 3,
+      "start": 8.5,
+      "duration": 3.0
+    },
+    {
+      "index": 4,
+      "start": 11.0,
+      "duration": 3.0
+    },
+    {
+      "index": 5,
+      "start": 14.0,
+      "duration": 3.0
+    }
+  ],
+  "total_duration": 17.0,
+  "clips": [
+    {
+      "shot_id": 1,
+      "asset_id": null,
+      "path": "/home/hatch/workspace/projects/muse-canvas/p4/results/demo-material/shot1.mp4",
+      "in": 0.5,
+      "out": 3.5,
+      "transition_to_next": "cut"
+    },
+    {
+      "shot_id": 2,
+      "asset_id": null,
+      "path": "/home/hatch/workspace/projects/muse-canvas/p4/results/demo-material/shot2.mp4",
+      "in": 0.5,
+      "out": 3.5,
+      "transition_to_next": "xfade"
+    },
+    {
+      "shot_id": 3,
+      "asset_id": null,
+      "path": "/home/hatch/workspace/projects/muse-canvas/p4/results/demo-material/shot3.mp4",
+      "in": 0.5,
+      "out": 3.5,
+      "transition_to_next": "cut"
+    },
+    {
+      "shot_id": 4,
+      "asset_id": null,
+      "path": "/home/hatch/workspace/projects/muse-canvas/p4/results/demo-material/shot4.mp4",
+      "in": 0.5,
+      "out": 3.5,
+      "transition_to_next": "xfade"
+    },
+    {
+      "shot_id": 5,
+      "asset_id": null,
+      "path": "/home/hatch/workspace/projects/muse-canvas/p4/results/demo-material/shot5.mp4",
+      "in": 0.5,
+      "out": 3.5,
+      "transition_to_next": "cut"
+    },
+    {
+      "shot_id": 6,
+      "asset_id": null,
+      "path": "/home/hatch/workspace/projects/muse-canvas/p4/results/demo-material/shot6.mp4",
+      "in": 0.5,
+      "out": 3.5,
+      "transition_to_next": "cut"
+    }
+  ],
+  "audio_items": [
+    "audio_51b81eabefd37c3f",
+    "audio_e54c40b89dbc6823"
+  ],
+  "license_report": {
+    "violations": [],
+    "warnings": [],
+    "attributions": []
+  },
+  "commercial": true,
+  "strict_license": true,
+  "ffmpeg": "ffmpeg version 9.1 Copyright (c) 2000-2026 the FFmpeg developers",
+  "output": "/home/hatch/workspace/projects/muse-canvas/p4/results/demo-final-9x16.mp4",
+  "probe": {
+    "duration": 17.0,
+    "width": 540,
+    "height": 960,
+    "video_codec": "h264",
+    "audio_codec": "aac",
+    "sample_rate": 48000,
+    "subtitle_streams": 1,
+    "size": 268486
+  },
+  "asset_id": "asset_1b97b55a1deb9954",
+  "asset_deduplicated": false
+}

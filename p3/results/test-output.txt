@@ -1,0 +1,41 @@
+PASS 三态条目就绪 
+PASS 拆剧本 3场6镜头 scenes=3 shots=6
+PASS provider 如实标注非LLM 
+PASS 纯提示词直接 ready 
+PASS 必须参考图缺资产 blocked 且说明原因 条目「剧情短剧·需参考图定妆8秒」必须参考图：角色「未指定」无定妆锁定版，也未绑定资产ID，镜头 blocked
+PASS 可选参考无资产也 ready（按纯提示词） 
+PASS 纯提示词绑参考图被 blocked 拒绝 
+PASS 解绑后恢复 ready 
+PASS 未过门不能生成 
+PASS 跳门批准被拒 
+PASS 无定妆锁定不能批准定妆门 
+PASS 有未绑定镜头不能批准分镜门 
+PASS 驳回后直接批准被拒（须重提） 
+PASS 已批准门不可再驳回 
+PASS 四道门全批准 
+PASS 批量生成 5 完成 1 blocked {'project_id': 1, 'total_shots': 6, 'completed': 5, 'failed': 0, 'blocked': 1, 'needs_prompt_fix': 0, 'by_status': {'completed': 5, 'blocked': 1}, 'episodes': [1]}
+PASS 每镜头独立幂等键 
+PASS 资产回写并关联镜头 
+PASS 提示词条目测试回写 
+PASS 补绑定后 blocked 放行 
+PASS 补跑只生成放行镜头、已完成不重复提交 
+PASS 进度汇总 6/6 
+PASS 续写新集 2 镜头 
+PASS 续写复用提示词绑定 
+PASS 续写镜头绑定定妆锁定版快照 
+PASS 续写集生成完成 
+PASS auth_expired 停队列 
+PASS 停队列后其余镜头未提交、首镜头回 ready 
+PASS 项目队列状态记录 stopped_auth_expired 
+PASS quota_exhausted 停队列且已完成保留 
+PASS protocol_error 同幂等键重试后成功 
+PASS protocol_error 超重试上限标 failed 不停队列 
+PASS failed 镜头可显式重试回 ready 
+PASS 重试后完成 
+PASS content_rejected 标待改提示词 
+PASS 改提示词后生成完成 
+PASS 轮询 failed 的 quota 同样停队列 
+PASS 断点续跑：已提交镜头只轮询不重复提交 
+PASS 续跑后全集完成 
+
+39/39 passed

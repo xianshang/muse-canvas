@@ -1,0 +1,334 @@
+{
+  "pack_version": 1,
+  "exported_at": 1798126444.8542597,
+  "project": {
+    "id": 1,
+    "title": "便利店门口的平安果",
+    "brief": "平安夜，女生在便利店门口捧着平安果等人",
+    "aspect": "9:16",
+    "provider": "rule-template-mock"
+  },
+  "episode": 1,
+  "outline": [
+    {
+      "scene_no": 1,
+      "heading": "第1场",
+      "location": "冬夜便利店门口",
+      "summary": "平安夜，小满捧着平安果在便利店门口等迟到的人。"
+    },
+    {
+      "scene_no": 2,
+      "heading": "第2场",
+      "location": "便利店内·货架通道",
+      "summary": "她进店避寒，在货架间又买了一颗平安果。"
+    },
+    {
+      "scene_no": 3,
+      "heading": "第3场",
+      "location": "便利店门口·街边",
+      "summary": "男生跑着赶到，她把平安果递向镜头方向的他。"
+    }
+  ],
+  "gates": [
+    {
+      "gate": "script",
+      "label": "剧本定版",
+      "status": "pending",
+      "note": ""
+    },
+    {
+      "gate": "look",
+      "label": "定妆锁版",
+      "status": "pending",
+      "note": ""
+    },
+    {
+      "gate": "storyboard",
+      "label": "分镜确认",
+      "status": "pending",
+      "note": ""
+    },
+    {
+      "gate": "release",
+      "label": "出片确认",
+      "status": "pending",
+      "note": ""
+    }
+  ],
+  "shots": [
+    {
+      "shot_id": 1,
+      "scene_id": 1,
+      "shot_no": 1,
+      "description": "冬夜便利店门口，女生捧着红苹果站在路灯下，呼出的白气散开，手机随手拍真人视频。",
+      "dialogue": "",
+      "seconds": 10.0,
+      "aspect": "9:16",
+      "status": "ready",
+      "character": "小满",
+      "prompt_entry": {
+        "prompt_id": 69,
+        "title": "真人短视频·渔港新闻采访真实感",
+        "prompt": "Film a local news interview at a windy fishing harbour. The fisherman looks out to sea, takes a breath and nearly laughs before he says, \"You will not believe me.\" Keep the wind on the microphone.",
+        "negative": "原文未单列",
+        "ref_requirement": "none",
+        "provenance_type": "creator_original",
+        "source_url": "https://www.youtube.com/watch?v=Xfs96qoGkII"
+      },
+      "composed_prompt": "[场景：便利店门口夜景] 冬夜便利店门口，平安夜深夜，暖黄招牌光+路灯，清冷中带暖意。玻璃门透出暖光，街边灯串虚化成光斑，地面有薄霜反光。\n冬夜便利店门口，女生捧着红苹果站在路灯下，呼出的白气散开，手机随手拍真人视频。\n[绑定条目模板] Film a local news interview at a windy fishing harbour. The fisherman looks out to sea, takes a breath and nearly laughs before he says, \"You will not believe me.\" Keep the wind on the microphone.",
+      "look": null,
+      "scene_card": {
+        "name": "便利店门口夜景",
+        "version": 1,
+        "asset_id": "asset_83bfe232c9ee610b",
+        "include_scene": true
+      },
+      "voice": {
+        "version": 1,
+        "voice_id": "mockvoice_db53b3ec0900",
+        "tts_provider": "mock"
+      },
+      "ref_asset_id": "",
+      "task_id": "",
+      "asset_id": "",
+      "channel_records": []
+    },
+    {
+      "shot_id": 2,
+      "scene_id": 1,
+      "shot_no": 2,
+      "description": "女生低头看手机又抬头望向街口，咬了咬下唇，近景微表情，皮肤毛孔自然无塑料感。",
+      "dialogue": "怎么还没到……",
+      "seconds": 8.0,
+      "aspect": "9:16",
+      "status": "ready",
+      "character": "小满",
+      "prompt_entry": {
+        "prompt_id": 68,
+        "title": "真人短视频·黄杯子餐馆双人对白喜剧12秒",
+        "prompt": "Twelve second live-action comedy, natural synchronized dialogue and realistic sound, no soundtrack, no subtitles, no text. Original adult actors at a sunlit diner booth. Shot 1 wide two-shot: slides one bright yellow ceramic mug across bare table. She says \"It's decaf.\" Shot 2 close-up reaction. Shot 3 reverse close-up: \"Then why can I hear colors?\" Keep positions, wardrobe, eyelines and light consistent. [忠实节选]",
+        "negative": "no soundtrack, no subtitles, no text",
+        "ref_requirement": "none",
+        "provenance_type": "creator_original",
+        "source_url": "https://www.youtube.com/watch?v=oqVJROeg2Bo"
+      },
+      "composed_prompt": "[声音：小满] 20岁出头女生，中高音、清亮，语速偏慢、停顿自然，普通话带一点南方口音，克制温柔、不夸张。（锁定 voice_id=mockvoice_db53b3ec0900 v1）\n[场景：便利店门口夜景] 冬夜便利店门口，平安夜深夜，暖黄招牌光+路灯，清冷中带暖意。玻璃门透出暖光，街边灯串虚化成光斑，地面有薄霜反光。\n女生低头看手机又抬头望向街口，咬了咬下唇，近景微表情，皮肤毛孔自然无塑料感。\n台词：「怎么还没到……」\n[绑定条目模板] Twelve second live-action comedy, natural synchronized dialogue and realistic sound, no soundtrack, no subtitles, no text. Original adult actors at a sunlit diner booth. Shot 1 wide two-shot: slides one bright yellow ceramic mug across bare table. She says \"It's decaf.\" Shot 2 close-up reaction. Shot 3 reverse close-up: \"Then why can I hear colors?\" Keep positions, wardrobe, eyelines and light consistent. [忠实节选]",
+      "look": null,
+      "scene_card": {
+        "name": "便利店门口夜景",
+        "version": 1,
+        "asset_id": "asset_83bfe232c9ee610b",
+        "include_scene": true
+      },
+      "voice": {
+        "version": 1,
+        "voice_id": "mockvoice_db53b3ec0900",
+        "tts_provider": "mock"
+      },
+      "ref_asset_id": "",
+      "task_id": "",
+      "asset_id": "",
+      "channel_records": []
+    },
+    {
+      "shot_id": 3,
+      "scene_id": 2,
+      "shot_no": 1,
+      "description": "便利店货架通道第一视角，女生伸手从货架上拿起一颗红苹果，暖黄灯光，真实随手拍。",
+      "dialogue": "",
+      "seconds": 8.0,
+      "aspect": "9:16",
+      "status": "ready",
+      "character": "小满",
+      "prompt_entry": {
+        "prompt_id": 67,
+        "title": "真人短视频·妈妈厨房12镜证言30秒",
+        "prompt": "Vertical 9:16 UGC phone video, 30s, 12 shots hard jump cuts, no transitions. Mom smartphone footage: kitchen counter propped, car and balcony handheld, real camera-roll look, slight over-sharpening, focus hunts on packet. Mom mid-30s, real skin texture, light makeup. Product lettering printed before shot, unchanged. Shot1 kitchen island holding bag: easiest thing added to daughter routine. Shot2 counts reasons. Shots3-12 balcony/car/overhead/macro/daughter thumbs up, voice-over continues one sentence across scenes. Natural blinking, breaths, lip sync in kitchen. Audio phone mic, foil crinkle, car AC, pool wind. No music, no subtitles. [忠实节选，须换自有产品台词]",
+        "negative": "no transitions, no beauty filter, no music, no subtitles",
+        "ref_requirement": "none",
+        "provenance_type": "creator_original",
+        "source_url": "https://maxfusion.ai/blog/how-to-prompt-muse-video-2"
+      },
+      "composed_prompt": "[场景：便利店门口夜景] 冬夜便利店门口，平安夜深夜，暖黄招牌光+路灯，清冷中带暖意。玻璃门透出暖光，街边灯串虚化成光斑，地面有薄霜反光。\n便利店货架通道第一视角，女生伸手从货架上拿起一颗红苹果，暖黄灯光，真实随手拍。\n[绑定条目模板] Vertical 9:16 UGC phone video, 30s, 12 shots hard jump cuts, no transitions. Mom smartphone footage: kitchen counter propped, car and balcony handheld, real camera-roll look, slight over-sharpening, focus hunts on packet. Mom mid-30s, real skin texture, light makeup. Product lettering printed before shot, unchanged. Shot1 kitchen island holding bag: easiest thing added to daughter routine. Shot2 counts reasons. Shots3-12 balcony/car/overhead/macro/daughter thumbs up, voice-over continues one sentence across scenes. Natural blinking, breaths, lip sync in kitchen. Audio phone mic, foil crinkle, car AC, pool wind. No music, no subtitles. [忠实节选，须换自有产品台词]",
+      "look": null,
+      "scene_card": {
+        "name": "便利店门口夜景",
+        "version": 1,
+        "asset_id": "asset_83bfe232c9ee610b",
+        "include_scene": true
+      },
+      "voice": {
+        "version": 1,
+        "voice_id": "mockvoice_db53b3ec0900",
+        "tts_provider": "mock"
+      },
+      "ref_asset_id": "",
+      "task_id": "",
+      "asset_id": "",
+      "channel_records": []
+    },
+    {
+      "shot_id": 4,
+      "scene_id": 2,
+      "shot_no": 2,
+      "description": "深夜便利店独白式镜头，女生靠在货架边对镜头轻声说话，emo 氛围但克制。",
+      "dialogue": "一颗给我，一颗给他。",
+      "seconds": 12.0,
+      "aspect": "9:16",
+      "status": "ready",
+      "character": "",
+      "prompt_entry": {
+        "prompt_id": 47,
+        "title": "真人带货·小店新订单三镜头反应8秒",
+        "prompt": "8-second vertical 9:16 seller reaction clip with timestamps. [00:00-00:02] Close-up of a phone screen lighting up with a new order notification; SFX soft ping. [00:02-00:05] Medium shot: a woman in a small home studio jumps up from her chair, hands over her mouth, and says: \"No way. Another one!\" [00:05-00:08] Wide shot: she dances across the room past shelves of packed boxes, laughing. Natural daylight, realistic phone-video look, upbeat room tone, no subtitles.",
+        "negative": "face change between shots, garbled phone text, extra fingers, subtitles, watermark",
+        "ref_requirement": "none",
+        "provenance_type": "adapted_template",
+        "source_url": "https://www.scriptsea.com/blog/veo-3-prompt-guide"
+      },
+      "composed_prompt": "[场景：便利店门口夜景] 冬夜便利店门口，平安夜深夜，暖黄招牌光+路灯，清冷中带暖意。玻璃门透出暖光，街边灯串虚化成光斑，地面有薄霜反光。\n深夜便利店独白式镜头，女生靠在货架边对镜头轻声说话，emo 氛围但克制。\n台词：「一颗给我，一颗给他。」\n[绑定条目模板] 8-second vertical 9:16 seller reaction clip with timestamps. [00:00-00:02] Close-up of a phone screen lighting up with a new order notification; SFX soft ping. [00:02-00:05] Medium shot: a woman in a small home studio jumps up from her chair, hands over her mouth, and says: \"No way. Another one!\" [00:05-00:08] Wide shot: she dances across the room past shelves of packed boxes, laughing. Natural daylight, realistic phone-video look, upbeat room tone, no subtitles.",
+      "look": null,
+      "scene_card": {
+        "name": "便利店门口夜景",
+        "version": 1,
+        "asset_id": "asset_83bfe232c9ee610b",
+        "include_scene": true
+      },
+      "voice": null,
+      "ref_asset_id": "",
+      "task_id": "",
+      "asset_id": "",
+      "channel_records": []
+    },
+    {
+      "shot_id": 5,
+      "scene_id": 3,
+      "shot_no": 1,
+      "description": "男生气喘吁吁跑进画面，女生把平安果递过去，两人对视笑起来，手持镜头轻微晃动。",
+      "dialogue": "平安夜快乐。",
+      "seconds": 10.0,
+      "aspect": "9:16",
+      "status": "ready",
+      "character": "小满",
+      "prompt_entry": {
+        "prompt_id": 24,
+        "title": "纪实写实·渔港黄昏一镜到底10秒",
+        "prompt": "10秒16:9真人实拍一镜到底，720P。夏日傍晚的南方渔港，一位穿米白色衬衫的女子推开老木门走出来；0-3秒镜头在她侧前方跟随，她走下石阶，海风吹动衣角；3-7秒她沿码头缓步向前，镜头慢慢绕到侧后方，渔船和晾晒的渔网在背景里移动；7-10秒她放慢脚步，停下来转头望向海面，夕阳在水面碎成金光。只有环境声：海浪、远处船笛和木门吱呀声，无配乐无对白，结尾定格在她望海的侧影上。",
+        "negative": "人物换脸，镜头跳切，过度磨皮，手部变形，背景扭曲，配乐，字幕水印",
+        "ref_requirement": "none",
+        "provenance_type": "adapted_template",
+        "source_url": "https://mp.weixin.qq.com/s/MYpWpRwIcpOjBiaUeauQbA"
+      },
+      "composed_prompt": "[声音：小满] 20岁出头女生，中高音、清亮，语速偏慢、停顿自然，普通话带一点南方口音，克制温柔、不夸张。（锁定 voice_id=mockvoice_db53b3ec0900 v1）\n[场景：便利店门口夜景] 冬夜便利店门口，平安夜深夜，暖黄招牌光+路灯，清冷中带暖意。玻璃门透出暖光，街边灯串虚化成光斑，地面有薄霜反光。\n男生气喘吁吁跑进画面，女生把平安果递过去，两人对视笑起来，手持镜头轻微晃动。\n台词：「平安夜快乐。」\n[绑定条目模板] 10秒16:9真人实拍一镜到底，720P。夏日傍晚的南方渔港，一位穿米白色衬衫的女子推开老木门走出来；0-3秒镜头在她侧前方跟随，她走下石阶，海风吹动衣角；3-7秒她沿码头缓步向前，镜头慢慢绕到侧后方，渔船和晾晒的渔网在背景里移动；7-10秒她放慢脚步，停下来转头望向海面，夕阳在水面碎成金光。只有环境声：海浪、远处船笛和木门吱呀声，无配乐无对白，结尾定格在她望海的侧影上。",
+      "look": null,
+      "scene_card": {
+        "name": "便利店门口夜景",
+        "version": 1,
+        "asset_id": "asset_83bfe232c9ee610b",
+        "include_scene": true
+      },
+      "voice": {
+        "version": 1,
+        "voice_id": "mockvoice_db53b3ec0900",
+        "tts_provider": "mock"
+      },
+      "ref_asset_id": "",
+      "task_id": "",
+      "asset_id": "",
+      "channel_records": []
+    },
+    {
+      "shot_id": 6,
+      "scene_id": 3,
+      "shot_no": 2,
+      "description": "女生举起平安果对镜头自拍式收尾，背景是便利店招牌和街边灯串，笑容自然。",
+      "dialogue": "",
+      "seconds": 8.0,
+      "aspect": "9:16",
+      "status": "ready",
+      "character": "小满",
+      "prompt_entry": {
+        "prompt_id": 21,
+        "title": "人像特写·85mm活人感面部特写5秒",
+        "prompt": "5秒9:16真实感人像特写，斜侧视角，85mm f/1.8大光圈，极浅景深，焦外完全虚化。主体是【年龄/性别/气质】，双眼睁开，瞳孔带环境光反射，睫毛纤长，鼻尖与上唇可见细微绒毛，嘴唇水润；她缓慢眨眼一次，视线从画面外移向镜头，嘴角浮现极浅的笑意。保留原生皮肤毛孔肌理和面部细微绒发，皮肤次表面散射通透质感，低饱和，温润暖肤色。侧后方暖金色轮廓逆光，发丝与面部轮廓发光，柔和辅光补光，明暗对比明确，面部一侧留出阴影。极淡细腻胶片颗粒，RAW未精修质感，结尾定格在她看向镜头的瞬间。",
+        "negative": "畸形五官，扭曲面部，多余肢体，透视错误，过度磨皮，塑料假皮肤，皮肤蜡质感，卡通，二次元，3D渲染感，高饱和艳色，水印文字，杂乱背景",
+        "ref_requirement": "none",
+        "provenance_type": "adapted_template",
+        "source_url": "https://www.zhengdianxue.com/archives/31899"
+      },
+      "composed_prompt": "[场景：便利店门口夜景] 冬夜便利店门口，平安夜深夜，暖黄招牌光+路灯，清冷中带暖意。玻璃门透出暖光，街边灯串虚化成光斑，地面有薄霜反光。\n女生举起平安果对镜头自拍式收尾，背景是便利店招牌和街边灯串，笑容自然。\n[绑定条目模板] 5秒9:16真实感人像特写，斜侧视角，85mm f/1.8大光圈，极浅景深，焦外完全虚化。主体是【年龄/性别/气质】，双眼睁开，瞳孔带环境光反射，睫毛纤长，鼻尖与上唇可见细微绒毛，嘴唇水润；她缓慢眨眼一次，视线从画面外移向镜头，嘴角浮现极浅的笑意。保留原生皮肤毛孔肌理和面部细微绒发，皮肤次表面散射通透质感，低饱和，温润暖肤色。侧后方暖金色轮廓逆光，发丝与面部轮廓发光，柔和辅光补光，明暗对比明确，面部一侧留出阴影。极淡细腻胶片颗粒，RAW未精修质感，结尾定格在她看向镜头的瞬间。",
+      "look": null,
+      "scene_card": {
+        "name": "便利店门口夜景",
+        "version": 1,
+        "asset_id": "asset_83bfe232c9ee610b",
+        "include_scene": true
+      },
+      "voice": {
+        "version": 1,
+        "voice_id": "mockvoice_db53b3ec0900",
+        "tts_provider": "mock"
+      },
+      "ref_asset_id": "",
+      "task_id": "",
+      "asset_id": "",
+      "channel_records": []
+    }
+  ],
+  "dialogue_tts_plan": [
+    {
+      "shot_id": 2,
+      "character": "小满",
+      "dialogue": "怎么还没到……",
+      "mode": "tts_locked_voice",
+      "tts_provider": "mock",
+      "voice_id": "mockvoice_db53b3ec0900",
+      "voice_version": 1,
+      "reference_asset_id": "asset_3e49c50f73929103",
+      "note": "独立对白轨替换生成原声，音色由锁定 voice_id 保证一致"
+    },
+    {
+      "shot_id": 4,
+      "character": "",
+      "dialogue": "一颗给我，一颗给他。",
+      "mode": "keep_generated_audio",
+      "note": "无锁定声音档案：保留视频模型生成原声，逐镜头独立生成有音色漂移风险"
+    },
+    {
+      "shot_id": 5,
+      "character": "小满",
+      "dialogue": "平安夜快乐。",
+      "mode": "tts_locked_voice",
+      "tts_provider": "mock",
+      "voice_id": "mockvoice_db53b3ec0900",
+      "voice_version": 1,
+      "reference_asset_id": "asset_3e49c50f73929103",
+      "note": "独立对白轨替换生成原声，音色由锁定 voice_id 保证一致"
+    }
+  ],
+  "covers": [
+    {
+      "id": 1,
+      "project_id": 1,
+      "episode": 1,
+      "asset_id": "asset_614560d10bde365f",
+      "size_name": "vertical_9_16",
+      "title": "便利店门口的平安果",
+      "background_source": "image-channel-mock:冬夜便利店门口，女生捧着红苹果，暖黄招牌光，电影感",
+      "manifest": "{\"project_id\": 1, \"episode\": 1, \"title\": \"便利店门口的平安果\", \"subtitle\": \"平安夜 · 便利店门口的等待\", \"size_name\": \"vertical_9_16\", \"width\": 1080, \"height\": 1920, \"background_source\": \"image-channel-mock:冬夜便利店门口，女生捧着红苹果，暖黄招牌光，电影感\", \"template\": \"bottom-title-v1\", \"renderer\": \"PIL\"}",
+      "created": 1798126444.773047
+    },
+    {
+      "id": 2,
+      "project_id": 1,
+      "episode": 1,
+      "asset_id": "asset_adcda02517ee826a",
+      "size_name": "square_1_1",
+      "title": "便利店门口的平安果",
+      "background_source": "image-channel-mock:冬夜便利店门口红苹果特写",
+      "manifest": "{\"project_id\": 1, \"episode\": 1, \"title\": \"便利店门口的平安果\", \"subtitle\": \"\", \"size_name\": \"square_1_1\", \"width\": 1080, \"height\": 1080, \"background_source\": \"image-channel-mock:冬夜便利店门口红苹果特写\", \"template\": \"bottom-title-v1\", \"renderer\": \"PIL\"}",
+      "created": 1798126444.8219204
+    }
+  ],
+  "checksum": "c17c11cd0b8a925fd4992e8202a9de039466eae4229312eeb55b50f0a81a4fb8"
+}

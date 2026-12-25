@@ -1,0 +1,22 @@
+PASS models_list status=200 ids=['muse-chat', 'muse-image-2.0', 'muse-video-2.0']
+PASS models_capabilities x_capabilities present
+PASS auth_rejected status=401
+PASS chat_completions status=200
+PASS chat_stream_sse status=200
+PASS images_generations_n2 status=200 count=2
+PASS images_edits_multipart_image_array status=200 refs=None
+PASS images_edits_json_reference_images status=200
+PASS videos_create_json_first_last_frame status=200 id=video_b20d99cec9bd4db1 seconds=30
+PASS videos_seconds_clamped_30 seconds=30
+PASS videos_idempotency_same_task status=200 id=video_b20d99cec9bd4db1
+PASS videos_idempotency_conflict_409 status=409
+PASS videos_poll_completed final=completed
+PASS videos_content_bytes status=200 bytes=16
+PASS videos_create_multipart_frames status=200 refs=None
+PASS videos_cancel_delete status=200 state=cancelled
+PASS videos_not_found_404 status=404
+PASS error_category_auth status=401 category=auth_expired
+PASS error_category_quota status=429 category=quota_exhausted
+PASS error_category_protocol status=502 category=protocol_error
+PASS error_category_content status=422 category=content_rejected
+SUMMARY 21/21 passed

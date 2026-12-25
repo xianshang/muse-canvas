@@ -1,0 +1,31 @@
+ok initialize 协商 2025-03-26
+ok serverInfo
+ok 未知版本回最新
+ok ping
+ok 通知无响应
+ok 未知方法 -32601
+ok 非法请求 -32600
+ok parse error -32700
+ok stdio ping
+ok 14 个工具
+ok 每工具 schema 完整
+ok 未知工具 -32602
+ok 参数超范围 isError
+ok 未知字段拒绝
+ok 必填缺失拒绝
+ok gate 枚举校验
+ok 凭证明文拒绝 ['api_key']
+ok 凭证明文拒绝 ['cookie']
+ok 凭证明文拒绝 ['bindings']
+ok search_prompts
+ok create_episode 6 镜头
+ok 未过门 run_queue 拒绝
+ok confirm=false 拒绝批准
+ok 跳门批准被状态机拒绝
+ok bind_shots 全 ready
+ok 四道门批准
+ok 无渠道 run_queue 结构化错误
+ok channel_status 空渠道
+ok compose 未齐拒绝
+ok 项目不存在 not_found
+30/30 passed

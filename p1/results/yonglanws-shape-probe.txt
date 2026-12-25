@@ -1,0 +1,45 @@
+
+== chat status=200
+{"id": "chatcmpl-a5e954c8f584418282ba9f7c", "object": "chat.completion", "created": 1798124283, "model": "muse-chat", "service_tier": "default", "system_fingerprint": "muse2api", "choices": [{"index": 0, "message": {"role": "assistant", "content": "[mock:muse-chat] You said: ping", "refusal": null, "annotations": [], "audio": null}, "logprobs": null, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 10, "total_tokens": 11, "prompt_tokens_details": {"cached_tokens": 0, "audio_tokens": 0}, "completion_tokens_details": {"reasoning_tokens": 0, "audio_tokens": 0, "accepted_prediction_tokens": 0, "rejected_prediction_tokens": 0}}}
+
+== images_gen_n2_correct_model status=200
+{"created": 1798124283, "data": [{"revised_prompt": "a cat", "b64_json": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeklEQVR4nO3PUQkAIBTAwBfHiEY0liH8OITBAtxm7fN1wwUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWPHYB/6uBS1sKgo0AAAAASUVORK5CYII="}, {"revised_prompt": "a cat", "b64_json": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeklEQVR4nO3PUQkAIBTAwJfTJEY0liH8OITBAtxm7fN1wwUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWPHYBiv+heEQxyt4AAAAASUVORK5CYII="}], "background": "opaque", "output_format": "png", "size": "1024x1024"}
+
+== images_gen_no_model status=200
+{"created": 1798124283, "data": [{"revised_prompt": "a cat", "url": "http://127.0.0.1:18611/v1/media/img_48d659d2fea14d0e.png"}], "background": "opaque", "output_format": "png"}
+
+== images_edits_mp_image_array status=200
+{"created": 1798124283, "data": [{"revised_prompt": "edit", "url": "http://127.0.0.1:18611/v1/media/img_ddfca3b19bd54718.png"}], "background": "opaque", "output_format": "png"}
+
+== images_edits_mp_image_single status=200
+{"created": 1798124283, "data": [{"revised_prompt": "edit", "url": "http://127.0.0.1:18611/v1/media/img_898ccf85b003409f.png"}], "background": "opaque", "output_format": "png"}
+
+== images_edits_json status=400
+{"error": {"message": "at least one image file is required (field 'image' or 'image[]')", "type": "invalid_request_error", "param": null, "code": "invalid_request"}}
+
+== videos_create_json_seconds99 status=400
+{"error": {"message": "seconds must be between 1 and 60", "type": "invalid_request_error", "param": "seconds", "code": "invalid_request"}}
+
+== videos_create_sora_model status=200
+{"id": "video_20211c21f0024117", "object": "video", "created_at": 1798124283, "completed_at": null, "expires_at": null, "status": "queued", "progress": 0, "model": "sora-2", "prompt": "waves", "remixed_from_video_id": null, "seconds": "5", "size": "1280x720", "error": null, "task_status": "queued", "result": null}
+
+== videos_create_with_first_last_json status=200
+{"id": "video_7cda480c892f4216", "object": "video", "created_at": 1798124283, "completed_at": null, "expires_at": null, "status": "queued", "progress": 0, "model": "muse-video", "prompt": "waves", "remixed_from_video_id": null, "seconds": "10", "size": "720x1280", "error": null, "task_status": "queued", "result": null}
+
+== videos_mp_input_reference status=200
+{"id": "video_c4763e3957524b49", "object": "video", "created_at": 1798124283, "completed_at": null, "expires_at": null, "status": "queued", "progress": 0, "model": "muse-video", "prompt": "extend", "remixed_from_video_id": null, "seconds": "10", "size": "1280x720", "error": null, "task_status": "queued", "result": null}
+
+== videos_mp_canvas_frames status=200
+{"id": "video_13cca72b5adf44b4", "object": "video", "created_at": 1798124283, "completed_at": null, "expires_at": null, "status": "queued", "progress": 0, "model": "muse-video", "prompt": "extend", "remixed_from_video_id": null, "seconds": "10", "size": "720x1280", "error": null, "task_status": "queued", "result": null}
+
+== videos_idem_repeat1 status=200
+{"id": "video_15851ffd51b247ab", "object": "video", "created_at": 1798124283, "completed_at": null, "expires_at": null, "status": "queued", "progress": 0, "model": "muse-video", "prompt": "idem", "remixed_from_video_id": null, "seconds": "5", "size": "720x1280", "error": null, "task_status": "queued", "result": null}
+
+== videos_idem_repeat2_same status=200
+{"id": "video_8427cdbcec1949f3", "object": "video", "created_at": 1798124283, "completed_at": null, "expires_at": null, "status": "queued", "progress": 0, "model": "muse-video", "prompt": "idem", "remixed_from_video_id": null, "seconds": "5", "size": "720x1280", "error": null, "task_status": "queued", "result": null}
+
+== unknown_model_error status=404
+{"error": {"message": "The model 'gpt-4o' does not exist or you do not have access to it.", "type": "invalid_request_error", "param": "model", "code": "model_not_found"}}
+
+== validation_error status=400
+{"error": {"message": "Field required", "type": "invalid_request_error", "param": "prompt", "code": "invalid_request"}}

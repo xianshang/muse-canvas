@@ -1,0 +1,31 @@
+$ stats
+{
+  "total": 161,
+  "self_built": 91,
+  "auto_collected": 5,
+  "builtin_template": 65,
+  "local": 0,
+  "by_ref_requirement": {
+    "none": 79,
+    "optional": 1,
+    "required": 81
+  },
+  "by_provenance": {
+    "adapted_template": 52,
+    "auto_generated": 5,
+    "builtin_template": 65,
+    "creator_original": 26,
+    "unknown": 13
+  },
+  "tested": 0
+}
+
+$ search 摩天轮
+#7 [self_built/MY85] 纪实写实·摩天轮男生自拍女生靠肩10秒 | 纪实写实 | 9:16 10秒 | ref=optional | tags=Muse 真人感 摩天轮 自拍视角 纯提示词
+-- 1 条
+
+$ search --category 风景治愈 --ref none --limit 3
+#157 [builtin_template/MV061] 海边日出延时 | 风景治愈 | 16:9 12秒 | ref=none | tags=日出 海边 延时
+#158 [builtin_template/MV062] 雨后森林溪流 | 风景治愈 | 9:16 12秒 | ref=none | tags=森林 溪流 森系
+#159 [builtin_template/MV063] 雪夜小村灯火 | 风景治愈 | 16:9 12秒 | ref=none | tags=雪夜 村庄 温暖
+-- 3 条

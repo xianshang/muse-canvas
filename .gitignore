@@ -1,0 +1,71 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Node & Build artifacts
+node_modules/
+dist/
+.vite/
+.turbo/
+coverage/
+*.tsbuildinfo
+
+# 本地数据、运行日志与资产（用户数据，绝不进公开仓库）
+data/
+data-yonglanws/
+state/
+assets/
+*.db
+*.sqlite
+*.sqlite3
+*.log
+*.pid
+*.vault
+*.enc
+
+# 私有提示词库导出与快照（使用者自行导入，不进仓库）
+library_snapshot.json
+muse_prompt_library.json
+muse_prompt_snapshot_p2.json
+*prompt_snapshot*.json
+*prompt_library*.json
+
+# 生成媒体
+*.mp4
+*.mov
+*.wav
+*.mp3
+*.tgz
+*.tar.gz
+# docs/images 下的演示图例外
+!docs/images/*.png
+
+# 凭据与本地配置
+.env
+.env.*
+*.key
+*.pem
+api_key
+cookie*.json
+session*.json
+
+# 本地部署 / 调试 / 验证产物（不进仓库）
+bin/
+_*/
+_probe_*.mjs
+_verify_*.mjs
+_test_*.json
+/*.png
+verify-*.png
+*.srt
+*.misplaced
+canvas-studio/apps/cli/dist.*/
+canvas-studio/apps/cli/ui/dist.*/
+
+# 系统文件
+.DS_Store
+
+# 网关本地渠道配置（含本机地址/Key 环境变量名，不进仓库）
+gateway/channels.json

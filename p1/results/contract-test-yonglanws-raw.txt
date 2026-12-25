@@ -1,0 +1,22 @@
+PASS models_list status=200 ids=['muse-chat', 'muse-image', 'muse-video']
+FAIL models_capabilities x_capabilities missing (optional for real providers)
+PASS auth_rejected status=401
+PASS chat_completions status=200
+PASS chat_stream_sse status=200
+FAIL images_generations_n2 status=404 count=0
+FAIL images_edits_multipart_image_array status=404 refs=None
+FAIL images_edits_json_reference_images status=400
+FAIL videos_create_json_first_last_frame status=404 id=None seconds=None
+FAIL videos_seconds_clamped_30 seconds=None
+FAIL videos_idempotency_same_task status=404 id=None
+FAIL videos_idempotency_conflict_409 status=404
+FAIL videos_poll_completed final=None
+FAIL videos_content_bytes status=404 bytes=115
+FAIL videos_create_multipart_frames status=404 refs=None
+FAIL videos_cancel_delete status=404 state=None
+PASS videos_not_found_404 status=404
+FAIL error_category_auth status=200 category=None
+FAIL error_category_quota status=200 category=None
+FAIL error_category_protocol status=200 category=None
+FAIL error_category_content status=200 category=None
+SUMMARY 5/21 passed failed=['models_capabilities', 'images_generations_n2', 'images_edits_multipart_image_array', 'images_edits_json_reference_images', 'videos_create_json_first_last_frame', 'videos_seconds_clamped_30', 'videos_idempotency_same_task', 'videos_idempotency_conflict_409', 'videos_poll_completed', 'videos_content_bytes', 'videos_create_multipart_frames', 'videos_cancel_delete', 'error_category_auth', 'error_category_quota', 'error_category_protocol', 'error_category_content']

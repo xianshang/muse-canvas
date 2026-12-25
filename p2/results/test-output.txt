@@ -1,0 +1,21 @@
+PASS  import counts  added=161 self=91 auto=5 builtin=65
+PASS  stats by origin  {"total": 161, "self_built": 91, "auto_collected": 5, "builtin_template": 65, "local": 0, "by_ref_requirement": {"none": 79, "optional": 1, "required": 81}, "by_provenance": {"adapted_template": 52, "auto_generated": 5, "builtin_template": 65, "creator_original": 26, "unknown": 13}, "tested": 0}
+PASS  re-import dedupe  {"added": 0, "skipped_duplicates": 161, "by_origin": {"self_built": {"added": 0, "skipped": 91}, "auto_collected": {"added": 0, "skipped": 5}, "builtin_template": {"added": 0, "skipped": 65}}, "total_in_db": 161}
+PASS  ferris-wheel ref=optional (pure prompt, optional suggestion only)  ref=optional prov=creator_original
+PASS  search by ref_requirement  none=79 required=81
+PASS  keyword search  hits=1
+PASS  category search  hits=9
+PASS  tag search  hits=8
+PASS  duration filter  hits=45
+PASS  instantiate pure prompt  title=微缩圣诞小镇的循环夜曲 seconds=15.0 ratio=16:9
+PASS  pure prompt rejects reference asset  「微缩圣诞小镇的循环夜曲」是纯提示词条目（来源标注无需参考图），实例化拒绝自动加参考图；如确要变体测试请新建条目并标注。
+PASS  required-ref without asset errors  「跨年夜四机位同步倒数」需要参考图，必须绑定资产ID（--ref-asset），缺失不静默降级为纯提示词。
+PASS  required-ref with asset instantiates  title=跨年夜四机位同步倒数
+PASS  optional-ref without asset = pure prompt  
+PASS  optional-ref with asset declared  
+PASS  test writeback  
+PASS  look lock v1  
+PASS  look switch v2 keeps history  
+PASS  character-prompt link  
+
+19/19 passed
