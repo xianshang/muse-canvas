@@ -14,11 +14,13 @@
 import argparse
 import json
 import os
+import re
 import sqlite3
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_DB = HERE / "data" / "channels.db"
@@ -26,6 +28,54 @@ DEFAULT_DB = HERE / "data" / "channels.db"
 STATUSES = ("available", "auth_expired", "quota_exhausted", "down", "busy")
 # 故障改派只对这两类；quota 明确不在其中（停派留队列）。
 FAILOVER_CATEGORIES = ("auth_expired", "protocol_error")
+ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _validate_base_url(value):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("base_url 必须是 http(s) URL")
+    raw = value.strip().rstrip("/")
+    try:
+        parts = urlsplit(raw)
+        if (parts.scheme not in ("http", "https") or not parts.hostname
+                or parts.username is not None or parts.password is not None
+                or parts.query or parts.fragment
+                or any(ord(c) < 32 for c in raw)):
+            raise ValueError
+        port = parts.port
+        netloc = parts.hostname
+        if ":" in netloc and not netloc.startswith("["):
+            netloc = f"[{netloc}]"
+        if port:
+            netloc += f":{port}"
+        return f"{parts.scheme}://{netloc}{parts.path.rstrip('/')}"
+    except (ValueError, UnicodeError):
+        raise ValueError("base_url 不得包含 userinfo、query 或 fragment，且必须是有效 http(s) URL")
+
+
+def _validate_api_key_env(value):
+    if value in (None, ""):
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("api_key_env 必须是环境变量名，不能填写明文密钥")
+    candidate = value.strip()
+    if not ENV_NAME_RE.fullmatch(candidate):
+        raise ValueError("api_key_env 必须是环境变量名，不能填写明文密钥")
+    suspicious = re.compile(
+        r"(?i)^(?:bearer\s+|sk[-_]|pk[-_]|eyJ|gh[pousr]_|xox[baprs]-)"
+    )
+    if suspicious.search(candidate) or (
+        len(candidate) >= 24 and candidate.islower() and "_" not in candidate
+    ):
+        raise ValueError("api_key_env 疑似为明文密钥；只允许保存环境变量名")
+    return candidate
+
+
+def _safe_legacy_value(value, validator):
+    try:
+        return validator(value)
+    except (TypeError, ValueError):
+        return ""
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS channels(
@@ -89,18 +139,46 @@ class ChannelScheduler:
         self.db = sqlite3.connect(self.db_path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        self._scrub_legacy_config()
         self.db.commit()
+
+    def _scrub_legacy_config(self):
+        """Remove invalid legacy values before any channel row can be returned."""
+        rows = self.db.execute(
+            "SELECT id,base_url,api_key_env FROM channels"
+        ).fetchall()
+        for row in rows:
+            safe_base = _safe_legacy_value(row["base_url"], _validate_base_url)
+            safe_env = _safe_legacy_value(row["api_key_env"], _validate_api_key_env)
+            if safe_base != row["base_url"] or safe_env != row["api_key_env"]:
+                self.db.execute(
+                    "UPDATE channels SET base_url=?,api_key_env=? WHERE id=?",
+                    (safe_base, safe_env, row["id"]),
+                )
 
     # -- registry ---------------------------------------------------------
     def add_channel(self, channel_id, name, branch, base_url, api_key_env="",
                     concurrency=1, capabilities=None):
+        base_url = _validate_base_url(base_url)
+        api_key_env = _validate_api_key_env(api_key_env)
         caps = {
             "multi_reference": False, "single_reference": True,
             "last_frame": False, "max_n": 1,
+            "last_frame_mode": "none", "muse2api_compat": False,
             "seconds_min": 4, "seconds_max": 30,
             "models": ["muse-video-2.0"],
         }
-        caps.update(capabilities or {})
+        raw_caps = capabilities or {}
+        caps.update(raw_caps)
+        # last_frame_mode 语义：
+        #   native       = 上游原生支持 last_frame 字段（原样透传）
+        #   image_append = 上游为 muse2api 兼容协议，无 last_frame；
+        #                  将尾帧追加为 images 最后一张参考图并在提示词中注明尾帧
+        #   none         = 不支持尾帧控制
+        if "last_frame_mode" not in raw_caps:
+            caps["last_frame_mode"] = "native" if caps.get("last_frame") else "none"
+        elif caps["last_frame_mode"] == "image_append":
+            caps["last_frame"] = True
         self.db.execute(
             "INSERT INTO channels(id,name,branch,base_url,api_key_env,"
             "concurrency,capabilities,status,created) VALUES(?,?,?,?,?,?,?,"
@@ -126,6 +204,18 @@ class ChannelScheduler:
 
     def _view(self, row):
         d = dict(row)
+        raw_base_url = d.get("base_url")
+        raw_api_key_env = d.get("api_key_env")
+        d["base_url"] = _safe_legacy_value(raw_base_url, _validate_base_url)
+        d["api_key_env"] = _safe_legacy_value(raw_api_key_env,
+                                                _validate_api_key_env)
+        warnings = []
+        if raw_base_url and not d["base_url"]:
+            warnings.append("legacy base_url 已隐藏：包含 userinfo、query、fragment 或格式无效")
+        if raw_api_key_env and not d["api_key_env"]:
+            warnings.append("legacy api_key_env 已隐藏：不是安全的环境变量名")
+        if warnings:
+            d["config_warning"] = "；".join(warnings)
         d["capabilities"] = json.loads(d["capabilities"] or "{}")
         d["today_usage"] = self.db.execute(
             "SELECT COUNT(*) c FROM ledger WHERE channel_id=? AND day=? "
@@ -150,7 +240,7 @@ class ChannelScheduler:
 
     # -- probe ------------------------------------------------------------
     def _key(self, ch):
-        env = ch.get("api_key_env") or ""
+        env = _safe_legacy_value(ch.get("api_key_env"), _validate_api_key_env)
         return os.environ.get(env, "") if env else ""
 
     def _http(self, method, url, key="", body=None, headers=None, timeout=5):
@@ -295,7 +385,9 @@ class ChannelScheduler:
         if req.get("multi_reference"):
             why.append("多参考图能力匹配")
         if req.get("last_frame"):
-            why.append("尾帧能力匹配")
+            mode = chosen["capabilities"].get("last_frame_mode", "native")
+            why.append("尾帧能力匹配(尾帧参考图适配)"
+                       if mode == "image_append" else "尾帧能力匹配(原生尾帧)")
         if chosen["id"] == aff:
             why.append("同集亲和")
         why.append(f"负载 in_flight={chosen['in_flight']}/"

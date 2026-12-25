@@ -413,6 +413,13 @@ export class ProviderManager {
                     const firstFrame = refs[0];
                     const lastFrame = refs.length > 1 && current.params.useLastFrame === true ? refs[1] : undefined;
                     const restRefs = lastFrame ? refs.slice(2) : refs.slice(1);
+                    const videoMode =
+                        current.params.videoMode === "extend" || current.params.videoMode === "edit"
+                            ? current.params.videoMode
+                            : undefined;
+                    const inputVideos = Array.isArray(current.params.inputVideos)
+                        ? current.params.inputVideos.filter((v): v is string => typeof v === "string")
+                        : undefined;
                     let handle = await activeAdapter.createVideoTask({
                         model: current.model,
                         prompt: current.prompt,
@@ -423,6 +430,8 @@ export class ProviderManager {
                         firstFrame,
                         lastFrame,
                         references: restRefs,
+                        videoMode,
+                        inputVideos,
                         idempotencyKey: current.idempotencyKey,
                     });
                     this.updateTaskRow(id, { upstreamTaskId: handle.upstreamTaskId, degradations: handle.degradations });
@@ -496,6 +505,10 @@ export class ProviderManager {
                     const out = await adapter.generateImages({
                         model: task.model,
                         prompt: task.prompt,
+                        n: typeof task.params.n === "number" ? task.params.n : 1,
+                        size: typeof task.params.size === "string" ? task.params.size : undefined,
+                        aspectRatio: typeof task.params.aspectRatio === "string" ? task.params.aspectRatio : undefined,
+                        seed: typeof task.params.seed === "number" ? task.params.seed : undefined,
                         references: refs,
                         idempotencyKey: freshKey,
                     });
@@ -504,18 +517,49 @@ export class ProviderManager {
                         : [];
                     this.updateTaskRow(taskId, { status: "completed", degradations: out.degradations, resultAssetIds: assetIds, completedAt: new Date().toISOString() });
                 } else if (task.kind === "video") {
-                    const handle = await adapter.createVideoTask({
+                    const firstFrame = refs[0];
+                    const lastFrame = refs.length > 1 && task.params.useLastFrame === true ? refs[1] : undefined;
+                    const restRefs = lastFrame ? refs.slice(2) : refs.slice(1);
+                    let handle = await adapter.createVideoTask({
                         model: task.model,
                         prompt: task.prompt,
-                        firstFrame: refs[0],
-                        references: refs.slice(1),
+                        seconds: typeof task.params.seconds === "number" ? task.params.seconds : undefined,
+                        size: typeof task.params.size === "string" ? task.params.size : undefined,
+                        aspectRatio: typeof task.params.aspectRatio === "string" ? task.params.aspectRatio : undefined,
+                        seed: typeof task.params.seed === "number" ? task.params.seed : undefined,
+                        firstFrame,
+                        lastFrame,
+                        references: restRefs,
+                        videoMode:
+                            task.params.videoMode === "extend" || task.params.videoMode === "edit"
+                                ? task.params.videoMode
+                                : undefined,
+                        inputVideos: Array.isArray(task.params.inputVideos)
+                            ? task.params.inputVideos.filter((v): v is string => typeof v === "string")
+                            : undefined,
                         idempotencyKey: freshKey,
                     });
+                    let pollCount = 0;
+                    while ((handle.status === "queued" || handle.status === "processing") && pollCount < 40) {
+                        pollCount += 1;
+                        await new Promise((resolve) => setTimeout(resolve, 2000));
+                        handle = await adapter.pollVideoTask(handle.upstreamTaskId);
+                    }
+                    if (handle.status !== "completed" || !handle.videoBuffer) {
+                        throw new Error(handle.errorMessage || `视频生成未完成（状态：${handle.status}）`);
+                    }
                     const assetIds =
                         handle.videoBuffer && fallbackHooks?.onBinaryOutput
-                            ? await fallbackHooks.onBinaryOutput([{ buffer: handle.videoBuffer, mimeType: "video/mp4", prompt: handle.effectivePrompt || task.prompt, taskId }])
+                            ? await fallbackHooks.onBinaryOutput([{ buffer: handle.videoBuffer, mimeType: handle.mimeType ?? "video/mp4", prompt: handle.effectivePrompt || task.prompt, taskId }])
                             : [];
-                    this.updateTaskRow(taskId, { status: "completed", upstreamTaskId: handle.upstreamTaskId, degradations: handle.degradations, resultAssetIds: assetIds, completedAt: new Date().toISOString() });
+                    this.updateTaskRow(taskId, {
+                        status: "completed",
+                        upstreamTaskId: handle.upstreamTaskId,
+                        degradations: handle.degradations,
+                        resultAssetIds: assetIds,
+                        result: { model: handle.model, upstreamTaskId: handle.upstreamTaskId, effectivePrompt: handle.effectivePrompt },
+                        completedAt: new Date().toISOString(),
+                    });
                 } else {
                     const out = await adapter.generateText({ model: task.model, prompt: task.prompt, idempotencyKey: freshKey });
                     this.updateTaskRow(taskId, { status: "completed", result: { text: out.text }, completedAt: new Date().toISOString() });

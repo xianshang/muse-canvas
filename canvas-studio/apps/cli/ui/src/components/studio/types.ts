@@ -83,6 +83,9 @@ export interface StoryboardShot {
     sceneAssetId: string | null;
     referenceTags: string[];
     imageAssetId: string | null;
+    firstFrameAssetId?: string | null;
+    lastFrameAssetId?: string | null;
+    videoMode?: "standard" | "extend" | "edit" | string;
     videoAssetId: string | null;
     audioAssetId: string | null;
     status: "pending" | "image_ready" | "video_ready" | "failed";

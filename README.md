@@ -24,6 +24,12 @@
 - **中栏 · 5 阶段可视流水线 / 无限画布一键切换**：顶部实时显示 `1. 剧本 → 2. 角色定妆 → 3. 分镜图 → 4. 分镜视频 → 5. 混音成片` 进度徽章，支持在线改剧本、定妆锁版、分镜内联编辑提示词与台词、单镜重绘图/重抽视频与本地 FFmpeg 混音成片；一键切至项目专属无侧栏无限画布节点视图（`/canvas-embed/:id`）。
 - **右栏 · 4 标签项目资产抽屉**：清晰划分 `角色定妆`（一键锁版/解锁防换脸）、`分镜图`、`视频音轨`（内联播放）、`最终成片`（内联播放与一键下载），支持直接上传与一键复用至中栏当前工作流。
 
+## 只读账号池、首尾帧适配与固定参考重抽
+
+- **只读 Muse2API 账号池面板（`/channels` →「账号池（只读）」）**：后端新增只读代理路由 `GET /api/ext/channels/:id/account-pool`（`unified_bridge.py` + `channels/account_pool.py`），按渠道 `base_url` 去掉尾部 `/v1` 得到管理根地址，只读取 `api_key_env` 环境变量名对应的密钥并以 `Authorization: Bearer` 调用上游 `GET /admin/accounts` 与 `GET /admin/tasks`；密钥不落盘、不回显、不写日志。响应强制剥离 `cookies` / `cookie_header` / `proxy` 凭据 / 密码 / Token 等敏感字段，仅展示账号 `id`、名称、启用/健康状态、周额度快照、视频冷却截止时间与原因、最近使用时间及最近任务账号归属；上游不可达、超时、鉴权失败或未配置环境变量均返回明确状态。页面不提供任何启停、切号或轮换操作。
+- **muse2api 首尾帧适配**：`OpenAICompatibleProvider` 探测到上游为 muse2api（或显式选择 `compat_endpoint` 驱动模式）时，把 OpenAI 风格 `first_frame` 映射为 `image`；存在 `last_frame` 时将其追加为 `images` 最后一张参考图，并在提示词中明确说明「最后一张参考图是目标结束画面（尾帧）」，同时按需发送 `video_mode`（`standard` / `extend` / `edit`）与 `videos` 续接链；对原生支持 `last_frame` 的上游保持 `first_frame` / `last_frame` 原样透传。渠道能力语义区分 `last_frame_mode: native`（原生透传）与 `image_append`（muse2api 尾帧参考图适配），降级说明如实反映非原生尾帧约束。
+- **固定参考重抽**：分镜单镜重绘/重抽（`POST /api/studio/projects/:projectId/shots/:shotId/regenerate` 与流水线卡片按钮）始终锁定 `characterAssetIds`、`sceneAssetId` 与视频首帧 `firstFrameAssetId`（缺省回退 `imageAssetId`），支持可选 `lastFrameAssetId` 与 `videoMode`；保持原提示词、画幅比例、`durationSec` 与参考图顺序不变，并在响应中返回 `lockedReferences`。界面文案为「固定角色/场景/首帧参考重抽」，不承诺 seed 确定性。
+
 ## 界面效果图
 
 以下均为本地运行统一工作台（`./start.sh`，`http://127.0.0.1:17371`）在 1440×900 桌面视口下的实景截图（mock 模式）：
@@ -47,6 +53,16 @@
 由 `channels/` 实时驱动：展示单/多参考图与尾帧能力矩阵、同集亲和映射、实时故障改派演练与分渠道记账流水（严守单账号显式配置与额度耗尽停派告警边界）：
 
 ![渠道调度中心](docs/images/studio-channels.png)
+
+### 3.1 只读账号池面板与尾帧语义适配（`/channels`、`/providers`）
+
+「账号池（只读）」标签页展示上游账号的可用 / 忙碌 / 冷却中 / 异常状态、周额度快照、视频冷却截止时间与原因、最近使用时间及最近任务账号归属（响应已剥离全部凭据）；登记渠道与 Provider Center 可显式区分原生尾帧透传与 muse2api 尾帧参考图适配：
+
+![只读账号池面板](docs/images/studio-account-pool.png)
+
+![渠道尾帧语义选项](docs/images/studio-tail-frame-options.png)
+
+![Provider 视频驱动模式](docs/images/studio-provider-mode.png)
 
 ### 4. 短剧工具箱与 PIL 封面生成（`/toolbox`）
 

@@ -906,7 +906,12 @@ export default function StudioHomePage() {
                 await loadOverview();
                 setAssetTab(kind === "video" ? "media" : "images");
                 setCanvasRevision((r) => r + 1);
-                showToast("ok", kind === "video" ? "单镜视频重抽完成" : "单镜分镜图重绘完成");
+                showToast(
+                    "ok",
+                    kind === "video"
+                        ? "单镜视频重抽完成（已固定角色/场景/首帧参考，不承诺 seed 确定性）"
+                        : "单镜分镜图重绘完成（已固定角色/场景参考）",
+                );
             } finally {
                 setBusyAction(null);
             }

@@ -693,7 +693,7 @@ export function StudioPipelinePanel({
                                 </span>
                             </div>
                             <div className="text-[11px] text-slate-500 mt-0.5">
-                                点击任意卡片可内联编辑提示词与台词，或对单条分镜独立重绘/重抽视频。
+                                点击任意卡片可内联编辑提示词与台词；单镜重抽固定角色/场景/首帧参考（保持原提示词、画幅、时长与参考顺序，不承诺 seed 确定性）。
                             </div>
                         </div>
 
@@ -812,6 +812,7 @@ export function StudioPipelinePanel({
                                                     <button
                                                         type="button"
                                                         disabled={busyAction !== null}
+                                                        title="固定角色/场景参考重绘（保持原提示词、画幅与参考顺序，不承诺 seed 确定性）"
                                                         onClick={(e) => {
                                                             e.stopPropagation();
                                                             void onRegenerateShot(shot.id, "image");
@@ -823,11 +824,12 @@ export function StudioPipelinePanel({
                                                         ) : (
                                                             <RotateCcw className="h-2.5 w-2.5" />
                                                         )}
-                                                        <span>{imgAsset ? "重绘图" : "生图"}</span>
+                                                        <span>{imgAsset ? "固定参考重绘" : "固定参考生图"}</span>
                                                     </button>
                                                     <button
                                                         type="button"
                                                         disabled={busyAction !== null}
+                                                        title="固定角色/场景/首帧参考重抽视频（保持原提示词、画幅、时长与参考顺序，不承诺 seed 确定性）"
                                                         onClick={(e) => {
                                                             e.stopPropagation();
                                                             void onRegenerateShot(shot.id, "video");
@@ -839,9 +841,23 @@ export function StudioPipelinePanel({
                                                         ) : (
                                                             <Video className="h-2.5 w-2.5" />
                                                         )}
-                                                        <span>{vidAsset ? "重抽视频" : "生视频"}</span>
+                                                        <span>{vidAsset ? "固定参考重抽" : "固定参考生视频"}</span>
                                                     </button>
                                                 </div>
+                                                {(shot.characterAssetIds.length > 0 || shot.sceneAssetId || shot.imageAssetId || shot.lastFrameAssetId) && (
+                                                    <div
+                                                        className="flex flex-wrap items-center gap-1 text-[9px] text-slate-500"
+                                                        title="固定角色/场景/首帧参考重抽：保持原提示词、画幅、时长与参考顺序；不承诺 seed 确定性"
+                                                    >
+                                                        <span className="rounded border border-indigo-100 bg-indigo-50 px-1 py-0.5 text-indigo-600">
+                                                            固定参考
+                                                        </span>
+                                                        {shot.characterAssetIds.length > 0 && <span>角色×{shot.characterAssetIds.length}</span>}
+                                                        {shot.sceneAssetId && <span>场景</span>}
+                                                        {shot.imageAssetId && <span>首帧</span>}
+                                                        {shot.lastFrameAssetId && <span>尾帧</span>}
+                                                    </div>
+                                                )}
                                             </div>
 
                                             {/* 右侧内联编辑或展示区 */}

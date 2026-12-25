@@ -25,6 +25,8 @@ interface ProviderConfig {
     capabilityOverrides?: {
         multipartVideo?: boolean;
         firstLastFrame?: boolean;
+        nativeLastFrame?: boolean;
+        muse2apiCompat?: boolean;
         multiReferenceImage?: boolean;
         imageTagFormat?: "@Image1" | "[图1]" | "both";
         multipleN?: boolean;
@@ -42,6 +44,8 @@ interface ProviderCapabilities {
     audioAsr: boolean;
     multipartVideo: boolean;
     firstLastFrame: boolean;
+    nativeLastFrame?: boolean;
+    muse2apiCompat?: boolean;
     multiReferenceImage: boolean;
     imageTagFormat: string;
     multipleN: boolean;
@@ -134,17 +138,21 @@ export default function ProviderCenterPage() {
               { label: "图像生成 (/v1/images/generations)", ok: caps.images, hint: "定妆照与分镜图" },
               { label: "异步视频生成 (/v1/videos)", ok: caps.videos, hint: "图生视频与状态轮询" },
               { label: "Multipart 视频素材上传", ok: caps.multipartVideo, hint: "不支持时降级 base64 JSON" },
-              { label: "原生首尾帧 (first_frame / last_frame)", ok: caps.firstLastFrame, hint: "不支持时降级为参考图" },
+              {
+                  label: caps.muse2apiCompat ? "尾帧参考图适配（muse2api）" : "原生首尾帧 (first_frame / last_frame)",
+                  ok: caps.firstLastFrame,
+                  hint: caps.muse2apiCompat ? "尾帧追加至 images 最后并写入提示词，不是原生 last_frame" : "上游原生透传 last_frame",
+              },
               { label: "多参考图数组 (image[])", ok: caps.multiReferenceImage, hint: "不支持时仅保留首张锁定参考" },
               { label: "单次多图输出 (n > 1)", ok: caps.multipleN, hint: "不支持时显式降级为 n=1" },
-              { label: "原生时长/画幅/种子 (seconds/size/seed)", ok: caps.nativeSeconds && caps.nativeSize && caps.nativeSeed, hint: "不支持时明确提示不假装生效" },
+              { label: "原生时长/画幅/种子 (seconds/size/seed)", ok: caps.nativeSeconds && caps.nativeSize && caps.nativeSeed, hint: "seed 仅作为上游参数，界面不承诺结果确定性；不支持时明确提示" },
               { label: "TTS 语音合成 (/v1/audio/speech)", ok: caps.audioTts, hint: "音源频道配音" },
               { label: "ASR 字幕识别 (/v1/audio/transcriptions)", ok: caps.audioAsr, hint: "自动生成字幕时间轴" },
           ]
         : [];
 
     return (
-        <div className="h-full overflow-y-auto bg-zinc-50/70 px-6 py-6 text-zinc-900">
+        <div className="min-h-full bg-zinc-50/70 px-6 py-6 text-zinc-900">
             <div className="mx-auto max-w-5xl space-y-5">
                 <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-white p-5">
                     <div>
@@ -226,6 +234,18 @@ export default function ProviderCenterPage() {
                                 placeholder="https://api.example.com/v1"
                                 className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-xs font-mono"
                             />
+                        </div>
+                        <div>
+                            <label className="mb-1 block text-xs font-medium text-zinc-700">视频驱动模式</label>
+                            <select
+                                value={config.driverMode}
+                                onChange={(e) => setConfig({ ...config, driverMode: e.target.value as ProviderConfig["driverMode"] })}
+                                className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs"
+                            >
+                                <option value="protocol">协议探测（按上游能力决定尾帧语义）</option>
+                                <option value="compat_endpoint">OpenAI-compatible / muse2api 适配（强制 image/images/video_mode）</option>
+                            </select>
+                            <p className="mt-1 text-[11px] text-zinc-500">适配模式不会把视频模型名误判为原生尾帧；尾帧作为 images 的最后一张参考图并追加提示词说明。</p>
                         </div>
                         <div>
                             <label className="mb-1 flex items-center justify-between text-xs font-medium text-zinc-700">

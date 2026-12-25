@@ -27,6 +27,7 @@ for _p in ("p1", "p2", "p3", "p4", "channels", "features"):
         sys.path.insert(0, p_str)
 
 from channel_scheduler import STATUSES as CHANNEL_STATUSES  # noqa: E402
+from account_pool import fetch_account_pool  # noqa: E402
 from features import COVER_SIZES, Features  # noqa: E402
 import importlib.util  # noqa: E402
 
@@ -326,6 +327,13 @@ class UnifiedConsole(p5_server.Console):
             raise ApiError(404, "not_found", f"渠道 {channel_id} 不存在")
         self.scheduler.clear_status(channel_id)
         return {"channel": self.scheduler.get_channel(channel_id), "detail": self.channels_detail()}
+
+    def channel_account_pool(self, channel_id, include_tasks=True):
+        """Read-only muse2api account pool view (strictly secret-stripped, no mutations)."""
+        ch = self.scheduler.get_channel(channel_id)
+        if not ch:
+            raise ApiError(404, "not_found", f"渠道 {channel_id} 不存在")
+        return fetch_account_pool(ch, include_tasks=include_tasks)
 
     def channel_register(self, body):
         cid = (body.get("id") or "").strip()
@@ -628,6 +636,9 @@ def make_unified_handler(console: UnifiedConsole):
                 if method == "POST" and path.startswith("/api/ext/channels/") and path.endswith("/clear"):
                     cid = path.split("/")[4]
                     return self._send(200, console.channel_clear_status(cid))
+                if method == "GET" and path.startswith("/api/ext/channels/") and path.endswith("/account-pool"):
+                    cid = path.split("/")[4]
+                    return self._send(200, console.channel_account_pool(cid, include_tasks=q("tasks", "1") != "0"))
 
                 # ---- Features: Scenes ----
                 if method == "GET" and path == "/api/ext/features/scenes":

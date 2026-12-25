@@ -70,6 +70,9 @@ export class StudioDatabase {
                 scene_asset_id TEXT,
                 reference_tags_json TEXT NOT NULL DEFAULT '[]',
                 image_asset_id TEXT,
+                first_frame_asset_id TEXT,
+                last_frame_asset_id TEXT,
+                video_mode TEXT DEFAULT 'standard',
                 video_asset_id TEXT,
                 audio_asset_id TEXT,
                 status TEXT NOT NULL DEFAULT 'pending',
@@ -225,6 +228,21 @@ export class StudioDatabase {
                 updated_at TEXT NOT NULL
             );
         `);
+
+        // 兼容旧库：为已存在的 storyboard_shots 表补齐可选首/尾帧与 video_mode 列
+        const shotColumns = new Set(
+            (this.db.prepare("PRAGMA table_info(storyboard_shots)").all() as Array<{ name?: string }>).map((c) => String(c.name || "")),
+        );
+        const shotColumnMigrations: Array<[string, string]> = [
+            ["first_frame_asset_id", "TEXT"],
+            ["last_frame_asset_id", "TEXT"],
+            ["video_mode", "TEXT DEFAULT 'standard'"],
+        ];
+        for (const [column, definition] of shotColumnMigrations) {
+            if (!shotColumns.has(column)) {
+                this.db.exec(`ALTER TABLE storyboard_shots ADD COLUMN ${column} ${definition};`);
+            }
+        }
     }
 
     getStats() {

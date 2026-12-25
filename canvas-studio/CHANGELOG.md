@@ -2,6 +2,8 @@
 
 ## Unreleased
 
++ [修复] OpenAI-compatible compat_endpoint 强制使用 muse2api 参考图尾帧适配并修复视频重试异步轮询、videoBuffer 资产落库；Provider Center 可显式选择驱动模式且不承诺 seed 结果确定性。
+
 ## v1.1.0 - 2026-12-19
 
 + [新增] 偏好设置支持自定义各生成参数的默认值，新建节点与创作页自动生效。

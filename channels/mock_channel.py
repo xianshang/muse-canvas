@@ -7,6 +7,7 @@
 """
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -40,6 +41,120 @@ class MockChannel:
                     return self._json(503, {"error": {"message": "down"}})
                 if self.path == "/healthz":
                     return self._json(200, {"ok": True, "mock": outer.name})
+                if self.path == "/admin/accounts":
+                    now = time.time()
+                    accounts = [
+                        {
+                            "id": f"{outer.name}-acc-01",
+                            "label": "合成演示账号 01",
+                            "enabled": True,
+                            "ok": True,
+                            "status": "idle",
+                            "note": "合成演示账号，非真实 Muse 账号",
+                            "expires_at": "2027-01-01T00:00:00Z",
+                            "quota": {
+                                "weekly_reset": "2026-12-28T00:00:00Z",
+                                "weekly_used_pct": 42.5,
+                                "extra_left": 3,
+                            },
+                            "weekly_reset": "2026-12-28T00:00:00Z",
+                            "weekly_used_pct": 42.5,
+                            "extra_left": 3,
+                            "video_cooldown_until": None,
+                            "video_cooldown_reason": "",
+                            "last_used": now - 180,
+                            "busy": False,
+                            # Sensitive synthetic fields that the bridge MUST strip
+                            "cookies": ["demo-session-value-must-be-stripped"],
+                            "cookie_header": "demo_session=demo-session-value-must-be-stripped",
+                            "proxy": "http://demo-user:demo-pass@127.0.0.1:8080",
+                            "api_key": "demo-key-must-be-stripped",
+                        },
+                        {
+                            "id": f"{outer.name}-acc-02",
+                            "label": "合成演示账号 02",
+                            "enabled": True,
+                            "ok": True,
+                            "status": "busy",
+                            "note": "正在执行视频任务",
+                            "expires_at": "2027-01-05T00:00:00Z",
+                            "quota": {
+                                "weekly_reset": "2026-12-28T00:00:00Z",
+                                "weekly_used_pct": 78.0,
+                                "extra_left": 1,
+                            },
+                            "weekly_reset": "2026-12-28T00:00:00Z",
+                            "weekly_used_pct": 78.0,
+                            "extra_left": 1,
+                            "video_cooldown_until": now + 420,
+                            "video_cooldown_reason": "视频冷却窗口演示（合成数据）",
+                            "last_used": now - 30,
+                            "busy": True,
+                            "current_task_id": "job-sample-1002",
+                            "cookies": ["demo-session-value-must-be-stripped"],
+                        },
+                        {
+                            "id": f"{outer.name}-acc-03",
+                            "label": "合成演示账号 03（异常）",
+                            "enabled": True,
+                            "ok": False,
+                            "status": "error",
+                            "note": "登录态过期待重新验证（合成演示）",
+                            "expires_at": "2026-12-31T00:00:00Z",
+                            "weekly_reset": "2026-12-28T00:00:00Z",
+                            "weekly_used_pct": 95.0,
+                            "extra_left": 0,
+                            "video_cooldown_until": None,
+                            "video_cooldown_reason": "",
+                            "last_used": now - 3600,
+                            "busy": False,
+                            "cookie_header": "demo_session=demo-session-value-must-be-stripped",
+                        },
+                    ]
+                    return self._json(200, {
+                        "accounts": accounts,
+                        "stats": {
+                            "total": len(accounts),
+                            "enabled": 3,
+                            "ok": 2,
+                            "busy": 1,
+                            "cooldown": 1,
+                            "error": 1,
+                            "cookie_header": "must-be-stripped",
+                        },
+                    })
+                if self.path == "/admin/tasks":
+                    now = time.time()
+                    return self._json(200, {
+                        "tasks": [
+                            {
+                                "id": "job-sample-1002",
+                                "type": "video",
+                                "model": "muse-video-2.0",
+                                "status": "running",
+                                "progress": 60,
+                                "account_id": f"{outer.name}-acc-02",
+                                "account_label": "合成演示账号 02",
+                                "created_at": now - 45,
+                                "started_at": now - 40,
+                                "duration_s": 40,
+                                "video_mode": "extend",
+                            },
+                            {
+                                "id": "job-sample-1001",
+                                "type": "video",
+                                "model": "muse-video-2.0",
+                                "status": "completed",
+                                "progress": 100,
+                                "account_id": f"{outer.name}-acc-01",
+                                "account_label": "合成演示账号 01",
+                                "created_at": now - 300,
+                                "finished_at": now - 240,
+                                "duration_s": 60,
+                                "cookie_header": "must-be-stripped",
+                            },
+                        ]
+                    })
                 if self.path == "/v1/models":
                     caps = dict(outer.capabilities)
                     caps["account_available"] = True
@@ -85,7 +200,7 @@ class MockChannel:
                 key = self.headers.get("Idempotency-Key", "")
                 outer.submitted_keys.append(key)
                 outer.seq += 1
-                tid = f"{outer.name}-task-{outer.seq}"
+                tid = f"{outer.name}-job-{outer.seq}"
                 outer.tasks[tid] = body
                 return self._json(200, {"id": tid, "status": "queued",
                                         "model": body.get("model")})

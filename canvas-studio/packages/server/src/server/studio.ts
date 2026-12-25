@@ -16,6 +16,7 @@ import {
 } from "../studio/assets.js";
 import type { PromptLibraryService } from "../studio/prompts.js";
 import type { StoryboardService } from "../studio/storyboard.js";
+import { buildLockedRegeneratePlan, type ShotVideoMode } from "../studio/regenerate.js";
 import { GateBlockedError, type AgentOrchestratorService } from "../studio/orchestrator.js";
 import type { SoundChannelService } from "../studio/audio.js";
 import {
@@ -281,11 +282,15 @@ export function mountStudio(app: Express, services: StudioServices) {
             if (!shot || shot.projectId !== project.id) {
                 return void res.status(404).json({ ok: false, error: { code: "SHOT_NOT_FOUND", message: "分镜不存在" } });
             }
-            const { kind } = z.object({ kind: z.enum(["image", "video"]) }).parse(req.body ?? {});
-            const refIds =
-                kind === "video"
-                    ? [...(shot.imageAssetId ? [shot.imageAssetId] : []), ...shot.characterAssetIds, ...(shot.sceneAssetId ? [shot.sceneAssetId] : [])]
-                    : [...shot.characterAssetIds, ...(shot.sceneAssetId ? [shot.sceneAssetId] : [])];
+            const { kind, videoMode } = z
+                .object({
+                    kind: z.enum(["image", "video"]),
+                    videoMode: z.enum(["standard", "extend", "edit"]).optional(),
+                })
+                .parse(req.body ?? {});
+            // 固定参考重抽：锁定角色/场景（+ 视频首帧/可选尾帧），保持原提示词、画幅、时长与参考顺序
+            const plan = buildLockedRegeneratePlan(shot, kind, videoMode as ShotVideoMode | undefined);
+            const refIds = plan.referenceAssetIds;
 
             const { task } = await providers.submitTask(
                 {
@@ -295,11 +300,8 @@ export function mountStudio(app: Express, services: StudioServices) {
                     nodeId: shot.canvasNodeId,
                     shotId: shot.id,
                     kind,
-                    prompt: shot.prompt,
-                    params:
-                        kind === "video"
-                            ? { seconds: shot.durationSec, aspectRatio: shot.aspectRatio }
-                            : { aspectRatio: shot.aspectRatio, n: 1 },
+                    prompt: plan.prompt,
+                    params: plan.params,
                     referenceAssetIds: refIds,
                     resolveReferences: (ids) => assets.loadReferenceImages(ids),
                     onBinaryOutput: async (items) => {
@@ -308,11 +310,11 @@ export function mountStudio(app: Express, services: StudioServices) {
                             const saved = await assets.saveAssetFromBuffer(item.buffer, item.mimeType, {
                                 category: kind === "video" ? "video" : "image",
                                 name: `E${shot.episode}S${shot.scene}-镜${shot.shot} ${kind === "video" ? "视频重抽" : "分镜重绘"}`,
-                                tags: [`项目:${project.id}`, kind === "video" ? "分镜视频" : "分镜图", "单镜重试"],
+                                tags: [`项目:${project.id}`, kind === "video" ? "分镜视频" : "分镜图", "单镜重试", "固定参考重抽"],
                                 prompt: item.prompt,
                                 references: refIds,
                                 sourceTaskId: item.taskId,
-                                sourceNote: `分镜 ${shot.title} 单镜重试`,
+                                sourceNote: `分镜 ${shot.title} 固定角色/场景/首帧参考重抽（保持原提示词/画幅/时长/参考顺序，不承诺 seed 确定性）`,
                                 metadata: { projectId: project.id, shotId: shot.id },
                             });
                             ids.push(saved.id);
@@ -329,7 +331,7 @@ export function mountStudio(app: Express, services: StudioServices) {
                 { sync: true },
             );
             await storyboard.syncToCanvas(project.id);
-            res.json({ ok: true, shot: storyboard.getShot(shot.id), task });
+            res.json({ ok: true, shot: storyboard.getShot(shot.id), task, lockedReferences: plan.lockedReferences });
         } catch (error) {
             handleStudioError(res, error);
         }

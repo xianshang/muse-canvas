@@ -251,3 +251,116 @@ test("ProviderManager：AES-256-GCM 单账号凭证加密持久化 + 幂等任�
         await rm(dir, { recursive: true, force: true });
     }
 });
+
+
+test("compat_endpoint 强制 muse2api 语义，并在重试中轮询视频、保存 videoBuffer 资产", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "muse-provider-compat-retry-"));
+    const videoBodies: Array<Record<string, unknown>> = [];
+    let postCount = 0;
+    let pollCount = 0;
+    const videoBytes = Buffer.from("fake-mp4-from-stub");
+    const stub = http.createServer(async (req, res) => {
+        if (req.url === "/v1/models") {
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ data: [{ id: "seedance-video" }] }));
+            return;
+        }
+        if (req.url === "/v1/videos" && req.method === "POST") {
+            const chunks: Buffer[] = [];
+            for await (const chunk of req) chunks.push(Buffer.from(chunk));
+            videoBodies.push(JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown>);
+            postCount += 1;
+            if (postCount === 1) {
+                res.writeHead(500, { "Content-Type": "application/json" });
+                res.end(JSON.stringify({ error: { message: "temporary stub failure" } }));
+                return;
+            }
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ id: "stub-video-1", status: "queued" }));
+            return;
+        }
+        if (req.url === "/v1/videos/stub-video-1" && req.method === "GET") {
+            pollCount += 1;
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ id: "stub-video-1", status: pollCount === 1 ? "processing" : "completed", model: "seedance-video" }));
+            return;
+        }
+        if (req.url === "/v1/videos/stub-video-1/content" && req.method === "GET") {
+            res.writeHead(200, { "Content-Type": "video/mp4" });
+            res.end(videoBytes);
+            return;
+        }
+        res.writeHead(404).end();
+    });
+    await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
+    const port = (stub.address() as { port: number }).port;
+
+    try {
+        const provider = new OpenAICompatibleProvider({
+            activeProviderId: "openai-compatible",
+            driverMode: "compat_endpoint",
+            name: "compat stub",
+            baseUrl: `http://127.0.0.1:${port}/v1`,
+            defaultChatModel: "gpt-4o-mini",
+            defaultImageModel: "seedream-4",
+            defaultVideoModel: "seedance-video",
+            defaultTtsModel: "tts-1",
+            defaultAsrModel: "whisper-1",
+            capabilityOverrides: { nativeLastFrame: true, muse2apiCompat: false },
+        });
+        const caps = await provider.probeCapabilities();
+        assert.equal(caps.muse2apiCompat, true);
+        assert.equal(caps.nativeLastFrame, false);
+
+        const storage = await FsStorage.open(dir);
+        const manager = await ProviderManager.open(storage);
+        await manager.updateConfig({
+            activeProviderId: "openai-compatible",
+            driverMode: "compat_endpoint",
+            baseUrl: `http://127.0.0.1:${port}/v1`,
+            defaultVideoModel: "seedance-video",
+            capabilityOverrides: { multipartVideo: false },
+        });
+        const saved: Buffer[] = [];
+        const input = {
+            idempotencyKey: "regenerate-compat-stub",
+            kind: "video" as const,
+            model: "seedance-video",
+            prompt: "固定参考重抽",
+            params: { seconds: 4, aspectRatio: "16:9", useLastFrame: true, videoMode: "edit" },
+            referenceAssetIds: ["first", "last"],
+            resolveReferences: async () => [
+                { assetId: "first", mimeType: "image/png", buffer: Buffer.from("first") },
+                { assetId: "last", mimeType: "image/png", buffer: Buffer.from("last") },
+            ],
+            onBinaryOutput: async (items: Array<{ buffer: Buffer }>) => {
+                saved.push(...items.map((item) => item.buffer));
+                return ["asset-video-1"];
+            },
+        };
+        const first = await manager.submitTask(input, { sync: true });
+        assert.equal(first.task.status, "failed");
+        await storage.close();
+        const reopenedStorage = await FsStorage.open(dir);
+        const retryManager = await ProviderManager.open(reopenedStorage);
+        const retried = await retryManager.retryTask(first.task.id, {
+            resolveReferences: input.resolveReferences,
+            onBinaryOutput: input.onBinaryOutput,
+        });
+        assert.equal(retried?.status, "completed");
+        assert.deepEqual(retried?.resultAssetIds, ["asset-video-1"]);
+        assert.deepEqual(saved, [videoBytes]);
+        assert.equal(pollCount, 2);
+
+        const body = videoBodies[1];
+        assert.ok(typeof body.image === "string");
+        assert.ok(Array.isArray(body.images));
+        assert.equal(body.video_mode, "edit");
+        assert.equal("first_frame" in body, false);
+        assert.equal("last_frame" in body, false);
+        await reopenedStorage.close();
+    } finally {
+        await new Promise<void>((resolve) => stub.close(() => resolve()));
+        await rm(dir, { recursive: true, force: true });
+    }
+});

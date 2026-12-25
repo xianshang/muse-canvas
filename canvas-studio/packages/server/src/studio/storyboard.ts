@@ -43,6 +43,9 @@ export interface StoryboardShotRecord {
     sceneAssetId: string | null;
     referenceTags: string[];
     imageAssetId: string | null;
+    firstFrameAssetId: string | null;
+    lastFrameAssetId: string | null;
+    videoMode: "standard" | "extend" | "edit";
     videoAssetId: string | null;
     audioAssetId: string | null;
     status: "pending" | "image_ready" | "video_ready" | "failed";
@@ -71,6 +74,9 @@ export const upsertShotSchema = z.object({
     characterAssetIds: z.array(z.string()).default([]),
     sceneAssetId: z.string().nullable().optional(),
     imageAssetId: z.string().nullable().optional(),
+    firstFrameAssetId: z.string().nullable().optional(),
+    lastFrameAssetId: z.string().nullable().optional(),
+    videoMode: z.enum(["standard", "extend", "edit"]).optional(),
     videoAssetId: z.string().nullable().optional(),
     audioAssetId: z.string().nullable().optional(),
     status: z.enum(["pending", "image_ready", "video_ready", "failed"]).optional(),
@@ -123,6 +129,9 @@ export class StoryboardService {
             sceneAssetId: row.scene_asset_id ? String(row.scene_asset_id) : null,
             referenceTags: JSON.parse(String(row.reference_tags_json || "[]")),
             imageAssetId: row.image_asset_id ? String(row.image_asset_id) : null,
+            firstFrameAssetId: row.first_frame_asset_id ? String(row.first_frame_asset_id) : null,
+            lastFrameAssetId: row.last_frame_asset_id ? String(row.last_frame_asset_id) : null,
+            videoMode: (String(row.video_mode || "standard") as StoryboardShotRecord["videoMode"]),
             videoAssetId: row.video_asset_id ? String(row.video_asset_id) : null,
             audioAssetId: row.audio_asset_id ? String(row.audio_asset_id) : null,
             status: String(row.status || "pending") as StoryboardShotRecord["status"],
@@ -246,7 +255,8 @@ export class StoryboardService {
                     `UPDATE storyboard_shots
                      SET episode = ?, scene = ?, shot = ?, title = ?, prompt = ?, dialogue = ?,
                          camera = ?, duration_sec = ?, aspect_ratio = ?, character_asset_ids_json = ?,
-                         scene_asset_id = ?, reference_tags_json = ?, image_asset_id = ?, video_asset_id = ?,
+                         scene_asset_id = ?, reference_tags_json = ?, image_asset_id = ?,
+                         first_frame_asset_id = ?, last_frame_asset_id = ?, video_mode = ?, video_asset_id = ?,
                          audio_asset_id = ?, status = ?, sort_order = ?, updated_at = ?
                      WHERE id = ?`,
                 )
@@ -264,6 +274,9 @@ export class StoryboardService {
                     resolvedSceneId,
                     JSON.stringify(referenceTags),
                     parsed.imageAssetId !== undefined ? parsed.imageAssetId : existing.imageAssetId,
+                    parsed.firstFrameAssetId !== undefined ? parsed.firstFrameAssetId : existing.firstFrameAssetId,
+                    parsed.lastFrameAssetId !== undefined ? parsed.lastFrameAssetId : existing.lastFrameAssetId,
+                    parsed.videoMode ?? existing.videoMode ?? "standard",
                     parsed.videoAssetId !== undefined ? parsed.videoAssetId : existing.videoAssetId,
                     parsed.audioAssetId !== undefined ? parsed.audioAssetId : existing.audioAssetId,
                     status,
@@ -282,8 +295,9 @@ export class StoryboardService {
                         id, project_id, canvas_project_id, canvas_node_id, episode, scene, shot,
                         title, prompt, dialogue, camera, duration_sec, aspect_ratio,
                         character_asset_ids_json, scene_asset_id, reference_tags_json,
-                        image_asset_id, video_asset_id, audio_asset_id, status, sort_order, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        image_asset_id, first_frame_asset_id, last_frame_asset_id, video_mode,
+                        video_asset_id, audio_asset_id, status, sort_order, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 )
                 .run(
                     id,
@@ -303,6 +317,9 @@ export class StoryboardService {
                     resolvedSceneId,
                     JSON.stringify(referenceTags),
                     parsed.imageAssetId ?? null,
+                    parsed.firstFrameAssetId ?? null,
+                    parsed.lastFrameAssetId ?? null,
+                    parsed.videoMode ?? "standard",
                     parsed.videoAssetId ?? null,
                     parsed.audioAssetId ?? null,
                     status,

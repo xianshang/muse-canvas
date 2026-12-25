@@ -12,11 +12,14 @@ import {
     ShieldAlert,
     ShieldCheck,
 } from "lucide-react";
+import AccountPoolPanel from "./channels-account-pool-panel";
 
 interface ChannelCapabilities {
     multi_reference?: boolean;
     single_reference?: boolean;
     last_frame?: boolean;
+    last_frame_mode?: "native" | "image_append" | "none" | string;
+    muse2api_compat?: boolean;
     max_n?: number;
     seconds_min?: number;
     seconds_max?: number;
@@ -103,6 +106,7 @@ export default function ChannelsSchedulerPage() {
     const [probing, setProbing] = useState(false);
     const [error, setError] = useState("");
     const [notice, setNotice] = useState("");
+    const [viewTab, setViewTab] = useState<"overview" | "accounts">("overview");
 
     // Dispatch simulator state
     const [multiRef, setMultiRef] = useState(false);
@@ -124,6 +128,7 @@ export default function ChannelsSchedulerPage() {
     const [regConc, setRegConc] = useState(1);
     const [regMultiRef, setRegMultiRef] = useState(false);
     const [regLastFrame, setRegLastFrame] = useState(false);
+    const [regLastFrameMode, setRegLastFrameMode] = useState<"native" | "image_append">("image_append");
 
     const loadDetail = useCallback(async (probe = false) => {
         if (probe) setProbing(true);
@@ -233,6 +238,8 @@ export default function ChannelsSchedulerPage() {
                     capabilities: {
                         multi_reference: regMultiRef,
                         last_frame: regLastFrame,
+                        last_frame_mode: regLastFrame ? regLastFrameMode : "none",
+                        muse2api_compat: regLastFrame && regLastFrameMode === "image_append",
                         single_reference: true,
                         max_n: 4,
                         seconds_min: 4,
@@ -252,7 +259,7 @@ export default function ChannelsSchedulerPage() {
     };
 
     return (
-        <div className="h-full overflow-y-auto bg-zinc-50/70 px-6 py-6 text-zinc-900">
+        <div className="min-h-full bg-zinc-50/70 px-6 py-6 text-zinc-900">
             <div className="mx-auto max-w-6xl space-y-5">
                 {/* Header */}
                 <div className="flex flex-wrap items-start justify-between gap-4">
@@ -265,7 +272,7 @@ export default function ChannelsSchedulerPage() {
                             </span>
                         </div>
                         <p className="mt-1 text-sm text-zinc-500">
-                            按能力匹配（单/多参考图、尾帧、时长）、同集亲和、故障改派（同幂等键）与分渠道记账；严守边界：不做多账号轮询，额度耗尽立即停派告警留队列。
+                            按能力匹配（单/多参考图、尾帧语义：原生尾帧透传 / muse2api 尾帧参考图适配、时长）、同集亲和、故障改派（同幂等键）与分渠道记账；严守边界：不做多账号轮询，额度耗尽立即停派告警留队列。另提供只读「账号池」标签页查看 Muse2API 账号状态与冷却信息。
                         </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -336,6 +343,40 @@ export default function ChannelsSchedulerPage() {
                     </div>
                 )}
 
+                {/* View tabs: 调度总览 / 只读账号池 */}
+                <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-200 bg-white p-1 shadow-xs">
+                    <button
+                        type="button"
+                        onClick={() => setViewTab("overview")}
+                        className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
+                            viewTab === "overview"
+                                ? "bg-zinc-900 text-white"
+                                : "text-zinc-600 hover:bg-zinc-100"
+                        }`}
+                    >
+                        调度总览
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setViewTab("accounts")}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
+                            viewTab === "accounts"
+                                ? "bg-zinc-900 text-white"
+                                : "text-zinc-600 hover:bg-zinc-100"
+                        }`}
+                    >
+                        账号池（只读）
+                        <span className="rounded-full border border-current/30 px-1.5 py-0.5 text-[10px] font-normal opacity-80">
+                            Muse2API
+                        </span>
+                    </button>
+                </div>
+
+                {viewTab === "accounts" ? (
+                    <AccountPoolPanel channels={detail?.channels || []} />
+                ) : (
+                    <>
+
                 {/* Register Channel Form */}
                 {showRegister && (
                     <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-xs">
@@ -395,6 +436,21 @@ export default function ChannelsSchedulerPage() {
                                 <input type="checkbox" checked={regLastFrame} onChange={(e) => setRegLastFrame(e.target.checked)} />
                                 支持尾帧
                             </label>
+                            {regLastFrame && (
+                                <label className="flex items-center gap-1.5 text-xs text-zinc-600">
+                                    尾帧语义
+                                    <select
+                                        value={regLastFrameMode}
+                                        onChange={(e) =>
+                                            setRegLastFrameMode(e.target.value as "native" | "image_append")
+                                        }
+                                        className="rounded border border-zinc-200 px-2 py-1 text-xs"
+                                    >
+                                        <option value="native">原生尾帧（透传 last_frame）</option>
+                                        <option value="image_append">尾帧参考图适配（muse2api：images 追加尾帧 + 提示词说明）</option>
+                                    </select>
+                                </label>
+                            )}
                             <button
                                 type="button"
                                 onClick={() => void registerChannel()}
@@ -446,7 +502,11 @@ export default function ChannelsSchedulerPage() {
                                             {caps.multi_reference ? "多参考图 ✓" : "单参考图"}
                                         </span>
                                         <span className={`rounded-md border px-2 py-0.5 ${caps.last_frame ? "border-indigo-200 bg-indigo-50 text-indigo-700" : "border-zinc-200 bg-zinc-50 text-zinc-500"}`}>
-                                            {caps.last_frame ? "支持尾帧 ✓" : "无尾帧"}
+                                            {caps.last_frame
+                                                ? caps.last_frame_mode === "image_append"
+                                                    ? "尾帧参考图适配 ✓"
+                                                    : "原生尾帧 ✓"
+                                                : "无尾帧"}
                                         </span>
                                         <span className="rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-zinc-600">
                                             并发 {ch.in_flight}/{ch.concurrency}
@@ -728,6 +788,8 @@ export default function ChannelsSchedulerPage() {
                         </div>
                     </div>
                 </div>
+                    </>
+                )}
             </div>
         </div>
     );

@@ -135,10 +135,20 @@ export function translateVideoRequest(
     firstFrame?: ReferenceImageInput;
     lastFrame?: ReferenceImageInput;
     references: ReferenceImageInput[];
+    videoMode?: "extend" | "edit";
+    muse2apiSchema: boolean;
     degradations: DegradationNotice[];
 } {
     const degradations: DegradationNotice[] = [];
     let promptSuffix = "";
+
+    /**
+     * muse2api 兼容协议（/v1/videos 仅接受 image / images / videos / video_mode）：
+     * - first_frame  -> image（或 images 首张）
+     * - last_frame   -> 追加为 images 最后一张参考图，并在提示词中明确说明最后一张是目标尾帧
+     * 上游原生支持 last_frame（nativeLastFrame !== false 且未启用 muse2apiCompat）时原样透传。
+     */
+    const muse2apiSchema = usesMuse2ApiVideoSchema(caps);
 
     let appliedSeconds = req.seconds ?? 5;
     if (req.seconds !== undefined && !caps.nativeSeconds) {
@@ -178,7 +188,41 @@ export function translateVideoRequest(
 
     let firstFrame = req.firstFrame;
     let lastFrame = req.lastFrame;
-    if ((firstFrame || lastFrame) && !caps.firstLastFrame) {
+    let appliedRefs = [...(req.references ?? [])];
+    let appliedVideoMode = req.videoMode;
+    let lastFrameAppendedIndex: number | null = null;
+
+    if (muse2apiSchema) {
+        if (appliedVideoMode && appliedVideoMode !== "extend" && appliedVideoMode !== "edit") {
+            appliedVideoMode = undefined;
+        }
+        if (lastFrame) {
+            appliedRefs = [
+                ...appliedRefs,
+                { ...lastFrame, label: lastFrame.label ?? "尾帧" },
+            ];
+            lastFrameAppendedIndex = (firstFrame ? 1 : 0) + appliedRefs.length;
+            lastFrame = undefined;
+            degradations.push({
+                param: "last_frame",
+                requested: true,
+                applied: "images_last_reference + prompt_instruction",
+                reason: "当前上游为 muse2api 兼容协议（不支持原生 last_frame 字段）：已将尾帧追加为 images 最后一张参考图，并在提示词中明确要求镜头最终收束到该尾帧构图（不假装原生尾帧透传）。",
+            });
+        }
+        if (appliedRefs.length > 1 && !caps.multiReferenceImage) {
+            // 保留尾帧（若已追加），否则保留第 1 张参考图
+            const requestedRefCount = appliedRefs.length;
+            const kept = lastFrameAppendedIndex !== null ? appliedRefs[appliedRefs.length - 1] : appliedRefs[0];
+            appliedRefs = [kept];
+            degradations.push({
+                param: "image[]",
+                requested: requestedRefCount,
+                applied: 1,
+                reason: "当前 Provider 不支持多参考图，已仅保留" + (lastFrameAppendedIndex !== null ? "尾帧参考图" : "第 1 张参考图") + "。",
+            });
+        }
+    } else if ((firstFrame || lastFrame) && !caps.firstLastFrame) {
         degradations.push({
             param: "first_frame/last_frame",
             requested: { firstFrame: Boolean(firstFrame), lastFrame: Boolean(lastFrame) },
@@ -188,11 +232,10 @@ export function translateVideoRequest(
         const merged = [...(firstFrame ? [firstFrame] : []), ...(req.references ?? [])];
         firstFrame = undefined;
         lastFrame = undefined;
-        req = { ...req, references: merged };
+        appliedRefs = merged;
     }
 
-    let appliedRefs = req.references ?? [];
-    if (appliedRefs.length > 1 && !caps.multiReferenceImage) {
+    if (!muse2apiSchema && appliedRefs.length > 1 && !caps.multiReferenceImage) {
         degradations.push({
             param: "image[]",
             requested: appliedRefs.length,
@@ -200,6 +243,16 @@ export function translateVideoRequest(
             reason: "当前 Provider 不支持多参考图，已仅传入第 1 张参考图。",
         });
         appliedRefs = appliedRefs.slice(0, 1);
+    }
+
+    if (appliedVideoMode && !muse2apiSchema) {
+        degradations.push({
+            param: "video_mode",
+            requested: appliedVideoMode,
+            applied: null,
+            reason: "当前上游非 muse2api 兼容协议，未发送 video_mode 参数。",
+        });
+        appliedVideoMode = undefined;
     }
 
     const hasBinaryInputs = Boolean(firstFrame || lastFrame || appliedRefs.length > 0);
@@ -213,15 +266,30 @@ export function translateVideoRequest(
         });
     }
 
-    const allRefsForTagging = [
-        ...(firstFrame ? [{ ...firstFrame, label: firstFrame.label ?? "首帧" }] : []),
-        ...(lastFrame ? [{ ...lastFrame, label: lastFrame.label ?? "尾帧" }] : []),
-        ...appliedRefs,
-    ];
-    const { prompt } = buildTaggedPrompt(`${req.prompt}${promptSuffix}`, allRefsForTagging, caps.imageTagFormat);
+    const allRefsForTagging = muse2apiSchema
+        ? [
+              ...(firstFrame ? [{ ...firstFrame, label: firstFrame.label ?? "首帧" }] : []),
+              ...appliedRefs,
+          ]
+        : [
+              ...(firstFrame ? [{ ...firstFrame, label: firstFrame.label ?? "首帧" }] : []),
+              ...(lastFrame ? [{ ...lastFrame, label: lastFrame.label ?? "尾帧" }] : []),
+              ...appliedRefs,
+          ];
+    let taggedPrompt = buildTaggedPrompt(`${req.prompt}${promptSuffix}`, allRefsForTagging, caps.imageTagFormat).prompt;
+    if (muse2apiSchema && lastFrameAppendedIndex !== null) {
+        const n = lastFrameAppendedIndex;
+        const tag =
+            caps.imageTagFormat === "both"
+                ? `@Image${n}/[图${n}]`
+                : caps.imageTagFormat === "[图1]"
+                  ? `[图${n}]`
+                  : `@Image${n}`;
+        taggedPrompt += ` 【尾帧参考】images 中最后一张参考图（${tag}）是目标结束画面（尾帧），镜头运动与人物动作须自然收束并最终落在该尾帧构图上。`;
+    }
 
     return {
-        effectivePrompt: prompt,
+        effectivePrompt: taggedPrompt,
         seconds: appliedSeconds,
         size: appliedSize,
         seed: appliedSeed,
@@ -229,8 +297,19 @@ export function translateVideoRequest(
         firstFrame,
         lastFrame,
         references: appliedRefs,
+        videoMode: appliedVideoMode,
+        muse2apiSchema,
         degradations,
     };
+}
+
+/**
+ * 判断端点是否采用 muse2api 兼容视频请求结构（image / images / videos / video_mode，无 first_frame / last_frame）。
+ */
+export function usesMuse2ApiVideoSchema(caps: ProviderCapabilities): boolean {
+    if (caps.muse2apiCompat === true) return true;
+    if (caps.nativeLastFrame === false) return true;
+    return false;
 }
 
 /**

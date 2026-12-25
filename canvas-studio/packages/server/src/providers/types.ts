@@ -35,6 +35,10 @@ export interface ProviderCapabilities {
     audioAsr: boolean;
     multipartVideo: boolean;
     firstLastFrame: boolean;
+    /** 上游是否原生支持 last_frame 字段；false 表示 muse2api 兼容协议（尾帧需参考图适配） */
+    nativeLastFrame?: boolean;
+    /** 是否为 muse2api 兼容端点（image / images / videos / video_mode，无 first_frame / last_frame） */
+    muse2apiCompat?: boolean;
     multiReferenceImage: boolean;
     imageTagFormat: "@Image1" | "[图1]" | "both";
     multipleN: boolean;
@@ -99,6 +103,10 @@ export interface VideoGenerationRequest {
     firstFrame?: ReferenceImageInput;
     lastFrame?: ReferenceImageInput;
     references?: ReferenceImageInput[];
+    /** muse2api 兼容视频模式：extend 延长 / edit 编辑（仅 muse2api 兼容端点发送） */
+    videoMode?: "extend" | "edit";
+    /** 可选输入视频（data URL 或视频链接），配合 video_mode: "extend" 做续接 */
+    inputVideos?: string[];
     idempotencyKey: string;
 }
 
@@ -186,6 +194,8 @@ export const singleProviderConfigSchema = z.object({
         .object({
             multipartVideo: z.boolean().optional(),
             firstLastFrame: z.boolean().optional(),
+            nativeLastFrame: z.boolean().optional(),
+            muse2apiCompat: z.boolean().optional(),
             multiReferenceImage: z.boolean().optional(),
             imageTagFormat: z.enum(["@Image1", "[图1]", "both"]).optional(),
             multipleN: z.boolean().optional(),

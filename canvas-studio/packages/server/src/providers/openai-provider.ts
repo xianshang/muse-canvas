@@ -3,6 +3,7 @@ import {
     mapProviderHttpError,
     translateImageRequest,
     translateVideoRequest,
+    usesMuse2ApiVideoSchema,
 } from "./translator.js";
 import {
     ProviderError,
@@ -92,8 +93,9 @@ export class OpenAICompatibleProvider implements ProviderAdapter {
                 return this.cachedCapabilities;
             }
             const data = (await res.json()) as {
-                data?: Array<{ id?: string; capabilities?: Record<string, unknown> }>;
+                data?: Array<{ id?: string; capabilities?: Record<string, unknown>; x_capabilities?: Record<string, unknown> }>;
                 capabilities?: Record<string, unknown>;
+                x_capabilities?: Record<string, unknown>;
             };
             const models = (data.data ?? []).map((m) => String(m.id ?? "")).filter(Boolean);
             const lowerModels = models.map((m) => m.toLowerCase());
@@ -101,7 +103,29 @@ export class OpenAICompatibleProvider implements ProviderAdapter {
             const hasImageModel = lowerModels.some((m) => /image|flux|dall|muse|seedream|gpt-image|banana/.test(m)) || models.length > 0;
             const hasTtsModel = lowerModels.some((m) => /tts|speech|voice/.test(m));
             const hasAsrModel = lowerModels.some((m) => /whisper|transcribe|asr/.test(m));
-            const serverCaps = data.capabilities ?? {};
+            // 兼容标准 capabilities 与 muse2api 返回的 x_capabilities
+            const serverCaps = (data.capabilities ?? data.x_capabilities ?? data.data?.[0]?.capabilities ?? data.data?.[0]?.x_capabilities ?? {}) as Record<string, unknown>;
+            const forcedCompatEndpoint = this.config.driverMode === "compat_endpoint";
+
+            // 尾帧能力语义：
+            // - 上游明确 last_frame: true / nativeLastFrame: true -> 原生 last_frame 原样透传
+            // - 上游明确 muse2api: true 或 last_frame: false / nativeLastFrame: false -> muse2api 兼容模式（尾帧追加为 images 最后参考图 + 提示词尾帧说明）
+            const nativeLastFrame = forcedCompatEndpoint
+                ? false
+                : typeof serverCaps.nativeLastFrame === "boolean"
+                    ? serverCaps.nativeLastFrame
+                    : typeof serverCaps.last_frame === "boolean"
+                      ? serverCaps.last_frame
+                      : typeof serverCaps.muse2api === "boolean" && serverCaps.muse2api
+                        ? false
+                        : typeof serverCaps.firstLastFrame === "boolean"
+                          ? serverCaps.firstLastFrame
+                          : hasVideoModel;
+            const muse2apiCompat = forcedCompatEndpoint
+                ? true
+                : typeof serverCaps.muse2api === "boolean"
+                    ? serverCaps.muse2api
+                    : serverCaps.last_frame === false || serverCaps.nativeLastFrame === false;
 
             const caps: ProviderCapabilities = {
                 chat: true,
@@ -110,7 +134,9 @@ export class OpenAICompatibleProvider implements ProviderAdapter {
                 audioTts: hasTtsModel || Boolean(serverCaps.audioTts),
                 audioAsr: hasAsrModel || Boolean(serverCaps.audioAsr),
                 multipartVideo: typeof serverCaps.multipartVideo === "boolean" ? serverCaps.multipartVideo : true,
-                firstLastFrame: typeof serverCaps.firstLastFrame === "boolean" ? serverCaps.firstLastFrame : hasVideoModel,
+                firstLastFrame: typeof serverCaps.firstLastFrame === "boolean" ? serverCaps.firstLastFrame : hasVideoModel || nativeLastFrame || muse2apiCompat,
+                nativeLastFrame,
+                muse2apiCompat,
                 multiReferenceImage: typeof serverCaps.multiReferenceImage === "boolean" ? serverCaps.multiReferenceImage : true,
                 imageTagFormat: (serverCaps.imageTagFormat as ProviderCapabilities["imageTagFormat"]) ?? "both",
                 multipleN: typeof serverCaps.multipleN === "boolean" ? serverCaps.multipleN : true,
@@ -125,6 +151,13 @@ export class OpenAICompatibleProvider implements ProviderAdapter {
                 probeMessage: `已连通 ${this.config.baseUrl}，探测到 ${models.length} 个可用模型。`,
                 ...overrides,
             };
+            // 显式驱动模式优先于探测结果和 capability override：compat_endpoint
+            // 永远使用 image/images/video_mode 适配，尾帧只是最后一张参考图。
+            if (forcedCompatEndpoint) {
+                caps.muse2apiCompat = true;
+                caps.nativeLastFrame = false;
+                caps.firstLastFrame = true;
+            }
             this.cachedCapabilities = caps;
             return caps;
         } catch (error) {
@@ -240,6 +273,7 @@ export class OpenAICompatibleProvider implements ProviderAdapter {
         const caps = await this.ensureCapabilities();
         const translated = translateVideoRequest(req, caps);
         const model = req.model || this.config.defaultVideoModel || "muse-video-2";
+        const muse2apiSchema = usesMuse2ApiVideoSchema(caps);
 
         let res: Response;
         if (translated.useMultipart) {
@@ -249,15 +283,26 @@ export class OpenAICompatibleProvider implements ProviderAdapter {
             if (translated.seconds !== undefined) form.set("seconds", String(translated.seconds));
             if (translated.size) form.set("size", translated.size);
             if (translated.seed !== undefined) form.set("seed", String(translated.seed));
-            if (translated.firstFrame) {
-                form.append("first_frame", new Blob([new Uint8Array(translated.firstFrame.buffer)], { type: translated.firstFrame.mimeType }), "first_frame.png");
+            if (muse2apiSchema) {
+                // muse2api 兼容：仅使用 image（首帧）/ images（有序参考图，尾帧在最后）/ video_mode
+                if (translated.videoMode) form.set("video_mode", translated.videoMode);
+                if (translated.firstFrame) {
+                    form.append("image", new Blob([new Uint8Array(translated.firstFrame.buffer)], { type: translated.firstFrame.mimeType }), "first_frame.png");
+                }
+                translated.references.forEach((ref, i) => {
+                    form.append("images", new Blob([new Uint8Array(ref.buffer)], { type: ref.mimeType }), `ref_${i + 1}.png`);
+                });
+            } else {
+                if (translated.firstFrame) {
+                    form.append("first_frame", new Blob([new Uint8Array(translated.firstFrame.buffer)], { type: translated.firstFrame.mimeType }), "first_frame.png");
+                }
+                if (translated.lastFrame) {
+                    form.append("last_frame", new Blob([new Uint8Array(translated.lastFrame.buffer)], { type: translated.lastFrame.mimeType }), "last_frame.png");
+                }
+                translated.references.forEach((ref, i) => {
+                    form.append("image[]", new Blob([new Uint8Array(ref.buffer)], { type: ref.mimeType }), `ref_${i + 1}.png`);
+                });
             }
-            if (translated.lastFrame) {
-                form.append("last_frame", new Blob([new Uint8Array(translated.lastFrame.buffer)], { type: translated.lastFrame.mimeType }), "last_frame.png");
-            }
-            translated.references.forEach((ref, i) => {
-                form.append("image[]", new Blob([new Uint8Array(ref.buffer)], { type: ref.mimeType }), `ref_${i + 1}.png`);
-            });
             res = await fetch(this.endpoint("videos"), {
                 method: "POST",
                 headers: this.headers(req.idempotencyKey),
@@ -272,14 +317,26 @@ export class OpenAICompatibleProvider implements ProviderAdapter {
             if (translated.seconds !== undefined) payload.seconds = translated.seconds;
             if (translated.size) payload.size = translated.size;
             if (translated.seed !== undefined) payload.seed = translated.seed;
-            if (translated.firstFrame) {
-                payload.first_frame = `data:${translated.firstFrame.mimeType};base64,${translated.firstFrame.buffer.toString("base64")}`;
-            }
-            if (translated.lastFrame) {
-                payload.last_frame = `data:${translated.lastFrame.mimeType};base64,${translated.lastFrame.buffer.toString("base64")}`;
-            }
-            if (translated.references.length > 0) {
-                payload.image = translated.references.map((r) => `data:${r.mimeType};base64,${r.buffer.toString("base64")}`);
+            if (muse2apiSchema) {
+                // muse2api 兼容：image=首帧，images=有序参考图（尾帧在最后），videos/video_mode 可选
+                if (translated.videoMode) payload.video_mode = translated.videoMode;
+                if (req.inputVideos && req.inputVideos.length > 0) payload.videos = req.inputVideos;
+                if (translated.firstFrame) {
+                    payload.image = `data:${translated.firstFrame.mimeType};base64,${translated.firstFrame.buffer.toString("base64")}`;
+                }
+                if (translated.references.length > 0) {
+                    payload.images = translated.references.map((r) => `data:${r.mimeType};base64,${r.buffer.toString("base64")}`);
+                }
+            } else {
+                if (translated.firstFrame) {
+                    payload.first_frame = `data:${translated.firstFrame.mimeType};base64,${translated.firstFrame.buffer.toString("base64")}`;
+                }
+                if (translated.lastFrame) {
+                    payload.last_frame = `data:${translated.lastFrame.mimeType};base64,${translated.lastFrame.buffer.toString("base64")}`;
+                }
+                if (translated.references.length > 0) {
+                    payload.image = translated.references.map((r) => `data:${r.mimeType};base64,${r.buffer.toString("base64")}`);
+                }
             }
             res = await fetch(this.endpoint("videos"), {
                 method: "POST",
