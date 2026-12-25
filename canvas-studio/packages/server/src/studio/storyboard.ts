@@ -222,6 +222,17 @@ export class StoryboardService {
         return row ? this.rowToShot(row) : null;
     }
 
+    /** 只更新提示词，保持角色定妆图/场景图/首尾帧参考与其余参数不变 */
+    async updateShotPrompt(shotId: string, prompt: string): Promise<StoryboardShotRecord | null> {
+        const existing = this.getShot(shotId);
+        if (!existing) return null;
+        this.storage.studioDb.db
+            .prepare("UPDATE storyboard_shots SET prompt = ?, updated_at = ? WHERE id = ?")
+            .run(prompt, new Date().toISOString(), shotId);
+        await this.syncToCanvas(existing.projectId);
+        return this.getShot(shotId);
+    }
+
     private computeReferenceTags(characterAssetIds: string[], sceneAssetId: string | null): string[] {
         const ids = [...characterAssetIds, ...(sceneAssetId ? [sceneAssetId] : [])];
         return ids.map((id, idx) => {

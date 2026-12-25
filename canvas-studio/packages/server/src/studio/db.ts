@@ -129,7 +129,15 @@ export class StudioDatabase {
                 test_records_json TEXT NOT NULL DEFAULT '[]',
                 sample_asset_id TEXT,
                 created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
+                updated_at TEXT NOT NULL,
+                external_id TEXT NOT NULL DEFAULT '',
+                origin_type TEXT NOT NULL DEFAULT 'muse_space',
+                author_name TEXT NOT NULL DEFAULT '',
+                author_url TEXT NOT NULL DEFAULT '',
+                original_url TEXT NOT NULL DEFAULT '',
+                source_repo TEXT NOT NULL DEFAULT '',
+                poster_url TEXT NOT NULL DEFAULT '',
+                video_url TEXT NOT NULL DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS idx_prompt_library_category ON prompt_library(category);
 
@@ -243,6 +251,29 @@ export class StudioDatabase {
                 this.db.exec(`ALTER TABLE storyboard_shots ADD COLUMN ${column} ${definition};`);
             }
         }
+        // 兼容旧库：提示词库独立来源（awesome-muse-video-2-prompts）与署名元数据
+        const promptColumns = new Set(
+            (this.db.prepare("PRAGMA table_info(prompt_library)").all() as Array<{ name?: string }>).map((c) => String(c.name || "")),
+        );
+        const promptColumnMigrations: Array<[string, string]> = [
+            ["external_id", "TEXT NOT NULL DEFAULT ''"],
+            ["origin_type", "TEXT NOT NULL DEFAULT 'muse_space'"],
+            ["author_name", "TEXT NOT NULL DEFAULT ''"],
+            ["author_url", "TEXT NOT NULL DEFAULT ''"],
+            ["original_url", "TEXT NOT NULL DEFAULT ''"],
+            ["source_repo", "TEXT NOT NULL DEFAULT ''"],
+            ["poster_url", "TEXT NOT NULL DEFAULT ''"],
+            ["video_url", "TEXT NOT NULL DEFAULT ''"],
+        ];
+        for (const [column, definition] of promptColumnMigrations) {
+            if (!promptColumns.has(column)) {
+                this.db.exec(`ALTER TABLE prompt_library ADD COLUMN ${column} ${definition};`);
+            }
+        }
+        this.db.exec(
+            "CREATE INDEX IF NOT EXISTS idx_prompt_library_origin ON prompt_library(origin_type);" +
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_prompt_library_external ON prompt_library(origin_type, external_id) WHERE external_id <> '';",
+        );
     }
 
     getStats() {

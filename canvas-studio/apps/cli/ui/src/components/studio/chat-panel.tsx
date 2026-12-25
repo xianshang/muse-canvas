@@ -86,7 +86,7 @@ export function StudioChatPanel({
         const loadPrompts = async () => {
             setPromptLoading(true);
             const res = await studioFetch<{ items: PromptLibraryItem[]; categories: string[]; total: number }>(
-                "/api/studio/prompts",
+                "/api/studio/prompts?hasPrompt=yes",
             );
             if (active && res.ok && res.data) {
                 setPromptItems(res.data.items || []);

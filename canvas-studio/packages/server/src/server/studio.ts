@@ -17,6 +17,7 @@ import {
 import type { PromptLibraryService } from "../studio/prompts.js";
 import type { StoryboardService } from "../studio/storyboard.js";
 import { buildLockedRegeneratePlan, type ShotVideoMode } from "../studio/regenerate.js";
+import { mapPromptToShot } from "../studio/prompt-apply.js";
 import { GateBlockedError, type AgentOrchestratorService } from "../studio/orchestrator.js";
 import type { SoundChannelService } from "../studio/audio.js";
 import {
@@ -822,9 +823,37 @@ export function mountStudio(app: Express, services: StudioServices) {
             req.query.requiresReference === "pure" || req.query.requiresReference === "ref"
                 ? req.query.requiresReference
                 : "all";
-        const items = prompts.listPrompts({ category, tag, search, requiresReference });
-        const categories = [...new Set(prompts.listPrompts().map((i) => i.category))];
-        res.json({ ok: true, items, categories, total: items.length });
+        const originType = typeof req.query.originType === "string" && req.query.originType ? req.query.originType : undefined;
+        const hasPrompt =
+            req.query.hasPrompt === "yes" || req.query.hasPrompt === "no" ? req.query.hasPrompt : "all";
+        const allItems = prompts.listPrompts();
+        const filtered = prompts.listPrompts({ category, tag, search, requiresReference, originType, hasPrompt });
+        const pageSizeRaw = typeof req.query.pageSize === "string" ? Number(req.query.pageSize) : NaN;
+        const pageSize = Number.isFinite(pageSizeRaw) && pageSizeRaw > 0 ? Math.min(200, Math.floor(pageSizeRaw)) : 0;
+        const pageRaw = typeof req.query.page === "string" ? Number(req.query.page) : 1;
+        const page = Number.isFinite(pageRaw) && pageRaw > 0 ? Math.floor(pageRaw) : 1;
+        const items = pageSize > 0 ? filtered.slice((page - 1) * pageSize, page * pageSize) : filtered;
+        const categories = [...new Set(allItems.map((i) => i.category))];
+        const categoryCountMap = new Map<string, number>();
+        for (const item of allItems) categoryCountMap.set(item.category, (categoryCountMap.get(item.category) ?? 0) + 1);
+        const categoryCounts = [...categoryCountMap.entries()]
+            .map(([name, count]) => ({ name, count }))
+            .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+        const originCountMap = prompts.originCounts();
+        const origins = Object.entries(originCountMap)
+            .map(([key, count]) => ({ key, count }))
+            .sort((a, b) => b.count - a.count);
+        res.json({
+            ok: true,
+            items,
+            categories,
+            categoryCounts,
+            origins,
+            total: filtered.length,
+            totalAll: allItems.length,
+            page,
+            pageSize: pageSize || filtered.length,
+        });
     });
 
     app.post("/api/studio/prompts", jsonParser, (req, res) => {
@@ -881,6 +910,56 @@ export function mountStudio(app: Express, services: StudioServices) {
                 .parse(req.body);
             const result = await prompts.insertIntoCanvas(req.params.promptId, canvasProjectId, mode);
             res.json({ ok: true, ...result });
+        } catch (error) {
+            if (error instanceof Error && error.message === "PROMPT_TEXT_EMPTY") {
+                return void res.status(400).json({
+                    ok: false,
+                    error: { code: "PROMPT_EMPTY", message: "该条目仅标题/原帖，没有提示词，不能插入画布" },
+                });
+            }
+            handleStudioError(res, error);
+        }
+    });
+    app.post("/api/studio/projects/:projectId/shots/:shotId/apply-prompt", jsonParser, async (req, res) => {
+        try {
+            const { promptId, kind } = z
+                .object({ promptId: z.string().min(1), kind: z.enum(["video", "image"]).default("video") })
+                .parse(req.body ?? {});
+            const project = storyboard.getProject(req.params.projectId);
+            if (!project) {
+                return void res.status(404).json({ ok: false, error: { code: "PROJECT_NOT_FOUND", message: "项目不存在" } });
+            }
+            const shot = storyboard.getShot(req.params.shotId);
+            if (!shot || shot.projectId !== project.id) {
+                return void res.status(404).json({ ok: false, error: { code: "SHOT_NOT_FOUND", message: "分镜不存在" } });
+            }
+            const item = prompts.getPrompt(promptId);
+            if (!item) {
+                return void res.status(404).json({ ok: false, error: { code: "PROMPT_NOT_FOUND", message: "提示词不存在" } });
+            }
+            if (!item.promptText.trim()) {
+                return void res.status(400).json({
+                    ok: false,
+                    error: { code: "PROMPT_EMPTY", message: "该条目仅标题/原帖，没有提示词，不能套用到分镜" },
+                });
+            }
+            const assetNames = new Map(assets.listAssets().map((a) => [a.id, a.name]));
+            const mapping = mapPromptToShot(item.promptText, shot, kind, assetNames);
+            const updated = await storyboard.updateShotPrompt(shot.id, mapping.prompt);
+            res.json({
+                ok: true,
+                shot: updated,
+                promptItem: {
+                    id: item.id,
+                    title: item.title,
+                    originType: item.originType,
+                    externalId: item.externalId,
+                    authorName: item.authorName,
+                    originalUrl: item.originalUrl,
+                    sourceRepo: item.sourceRepo,
+                },
+                mapping,
+            });
         } catch (error) {
             handleStudioError(res, error);
         }

@@ -4,6 +4,7 @@ import type { FsStorage } from "../storage/fs-storage.js";
 import type { GenerationTaskRecord, ProviderManager } from "../providers/manager.js";
 import type { StudioAssetService } from "./assets.js";
 import type { StoryboardService, StoryboardShotRecord } from "./storyboard.js";
+import { buildLockedRegeneratePlan } from "./regenerate.js";
 
 export interface PipelineGates {
     scriptApproved: boolean;
@@ -561,7 +562,8 @@ export class AgentOrchestratorService {
         const shots = this.storyboard.listShots(pipeline.projectId).filter((s) => s.episode === pipeline.episodeNumber);
         const tasks: GenerationTaskRecord[] = [];
         for (const shot of shots) {
-            const refIds = [...shot.characterAssetIds, ...(shot.sceneAssetId ? [shot.sceneAssetId] : [])];
+            const plan = buildLockedRegeneratePlan(shot, "image");
+            const refIds = plan.referenceAssetIds;
             const { task } = await this.providers.submitTask(
                 {
                     idempotencyKey: `pipe:${pipeline.id}:shot:${shot.id}:image`,
@@ -571,7 +573,7 @@ export class AgentOrchestratorService {
                     shotId: shot.id,
                     kind: "image",
                     prompt: shot.prompt,
-                    params: { aspectRatio: shot.aspectRatio, n: 1 },
+                    params: plan.params,
                     referenceAssetIds: refIds,
                     resolveReferences: (ids) => this.assets.loadReferenceImages(ids),
                     onBinaryOutput: async (items) => {
@@ -624,11 +626,8 @@ export class AgentOrchestratorService {
         let lastFrameAssetId: string | undefined;
 
         for (const shot of shots) {
-            const refIds = [
-                ...(shot.imageAssetId ? [shot.imageAssetId] : []),
-                ...shot.characterAssetIds,
-                ...(shot.sceneAssetId ? [shot.sceneAssetId] : []),
-            ];
+            const plan = buildLockedRegeneratePlan(shot, "video");
+            const refIds = plan.referenceAssetIds;
             const { task } = await this.providers.submitTask(
                 {
                     idempotencyKey: `pipe:${pipeline.id}:shot:${shot.id}:video`,
@@ -638,7 +637,7 @@ export class AgentOrchestratorService {
                     shotId: shot.id,
                     kind: "video",
                     prompt: shot.prompt,
-                    params: { seconds: shot.durationSec, aspectRatio: shot.aspectRatio },
+                    params: plan.params,
                     referenceAssetIds: refIds,
                     resolveReferences: (ids) => this.assets.loadReferenceImages(ids),
                     onBinaryOutput: async (items) => {

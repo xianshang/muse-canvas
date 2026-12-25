@@ -24,6 +24,22 @@
 - **中栏 · 5 阶段可视流水线 / 无限画布一键切换**：顶部实时显示 `1. 剧本 → 2. 角色定妆 → 3. 分镜图 → 4. 分镜视频 → 5. 混音成片` 进度徽章，支持在线改剧本、定妆锁版、分镜内联编辑提示词与台词、单镜重绘图/重抽视频与本地 FFmpeg 混音成片；一键切至项目专属无侧栏无限画布节点视图（`/canvas-embed/:id`）。
 - **右栏 · 4 标签项目资产抽屉**：清晰划分 `角色定妆`（一键锁版/解锁防换脸）、`分镜图`、`视频音轨`（内联播放）、`最终成片`（内联播放与一键下载），支持直接上传与一键复用至中栏当前工作流。
 
+## 社区提示词库与分镜
+
+支持将 [awesome-muse-video-2-prompts](https://github.com/xianyu110/awesome-muse-video-2-prompts) 非官方社区索引导入本地 SQLite。仓库以 MIT 协议发布（Copyright © 2026 xianyu110；[许可证](https://github.com/xianyu110/awesome-muse-video-2-prompts/blob/main/LICENSE)）；案例提示词、示例图和视频的权利属于各原作者或上游仓库，使用前请核对原帖及[第三方声明](https://github.com/xianyu110/awesome-muse-video-2-prompts/blob/main/THIRD_PARTY_NOTICES.md)，勿将合集的 MIT 许可视为所有案例素材的授权。
+
+首次启动工作台并初始化数据库后，在仓库根目录运行：
+
+```bash
+python3 p2/import_awesome_muse.py                     # 从社区索引的 raw 数据导入
+python3 p2/import_awesome_muse.py --source cases.json # 或导入自行下载的文件
+python3 p2/import_awesome_muse.py --dry-run           # 仅预览变更
+```
+
+按来源 ID 幂等更新，不覆盖其他来源；数据、SQLite 和用户私有快照不随代码提交。案例数量以上游同步时的数据为准。提示词库支持来源、分类、完整提示词状态与关键词筛选，保留作者、原帖和来源仓库链接；只有标题或原帖而无完整提示词的条目不可套用。先在首页流水线选中分镜，再从提示词库点击「套用到当前分镜」：这会替换该分镜原提示词并显示 `@ImageN` 与首尾帧、角色及场景的实际参考顺序，同时保留原有素材绑定。批量生成前仍需人工确认。
+
+![提示词库与分镜参考映射示例](docs/images/studio-prompt-library.png)
+
 ## 只读账号池、首尾帧适配与固定参考重抽
 
 - **只读 Muse2API 账号池面板（`/channels` →「账号池（只读）」）**：后端新增只读代理路由 `GET /api/ext/channels/:id/account-pool`（`unified_bridge.py` + `channels/account_pool.py`），按渠道 `base_url` 去掉尾部 `/v1` 得到管理根地址，只读取 `api_key_env` 环境变量名对应的密钥并以 `Authorization: Bearer` 调用上游 `GET /admin/accounts` 与 `GET /admin/tasks`；密钥不落盘、不回显、不写日志。响应强制剥离 `cookies` / `cookie_header` / `proxy` 凭据 / 密码 / Token 等敏感字段，仅展示账号 `id`、名称、启用/健康状态、周额度快照、视频冷却截止时间与原因、最近使用时间及最近任务账号归属；上游不可达、超时、鉴权失败或未配置环境变量均返回明确状态。页面不提供任何启停、切号或轮换操作。

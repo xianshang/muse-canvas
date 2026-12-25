@@ -22,6 +22,30 @@ import type {
 import { studioFetch } from "../lib/studio-api";
 
 const STORAGE_KEY_PROJECT = "muse_studio_active_project_v2";
+const STORAGE_KEY_ACTIVE_SHOT = "muse_studio_active_shot_v1";
+interface StoredActiveShot {
+    projectId: string;
+    shotId: string;
+    projectTitle?: string;
+    shotTitle?: string;
+    episode?: number;
+    scene?: number;
+    shot?: number;
+    updatedAt?: number;
+}
+function readStoredActiveShot(): StoredActiveShot | null {
+    try {
+        const raw = window.localStorage.getItem(STORAGE_KEY_ACTIVE_SHOT);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as Partial<StoredActiveShot>;
+        if (typeof parsed.projectId === "string" && typeof parsed.shotId === "string") {
+            return parsed as StoredActiveShot;
+        }
+        return null;
+    } catch {
+        return null;
+    }
+}
 
 interface IntakeApiResponse {
     ok: boolean;
@@ -341,7 +365,14 @@ export default function StudioHomePage() {
                     setAspectRatio(ws.project.aspectRatio);
                 }
                 if (ws.shots.length > 0) {
-                    setSelectedShotId((prev) => (prev && ws.shots.some((s) => s.id === prev) ? prev : ws.shots[0].id));
+                    const storedShot = readStoredActiveShot();
+                    setSelectedShotId((prev) => {
+                        if (prev && ws.shots.some((s) => s.id === prev)) return prev;
+                        if (storedShot && storedShot.projectId === projectId && ws.shots.some((s) => s.id === storedShot.shotId)) {
+                            return storedShot.shotId;
+                        }
+                        return ws.shots[0].id;
+                    });
                 } else {
                     setSelectedShotId(null);
                 }
@@ -386,6 +417,30 @@ export default function StudioHomePage() {
             cancelled = true;
         };
     }, [loadOverview, loadProjects, loadWorkspace]);
+
+    // 持久化当前选中分镜，供提示词库「套用到当前分镜」读取（仅浏览器本地，不发送到外部）
+    useEffect(() => {
+        if (!activeProjectId || !workspace) return;
+        if (!selectedShotId) {
+            window.localStorage.removeItem(STORAGE_KEY_ACTIVE_SHOT);
+            return;
+        }
+        const shot = workspace.shots.find((s) => s.id === selectedShotId);
+        if (!shot) return;
+        window.localStorage.setItem(
+            STORAGE_KEY_ACTIVE_SHOT,
+            JSON.stringify({
+                projectId: activeProjectId,
+                shotId: shot.id,
+                projectTitle: workspace.project.title,
+                shotTitle: shot.title,
+                episode: shot.episode,
+                scene: shot.scene,
+                shot: shot.shot,
+                updatedAt: Date.now(),
+            } satisfies StoredActiveShot),
+        );
+    }, [activeProjectId, selectedShotId, workspace]);
 
     const handleSelectProject = useCallback(
         async (projectId: string) => {

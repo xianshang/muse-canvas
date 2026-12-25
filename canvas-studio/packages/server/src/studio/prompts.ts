@@ -29,6 +29,15 @@ export interface PromptLibraryItem {
     notes: string;
     testRecords: PromptTestRecord[];
     sampleAssetId: string | null;
+    externalId: string;
+    originType: string;
+    authorName: string;
+    authorUrl: string;
+    originalUrl: string;
+    sourceRepo: string;
+    posterUrl: string;
+    videoUrl: string;
+    hasPrompt: boolean;
     createdAt: string;
     updatedAt: string;
 }
@@ -209,31 +218,59 @@ export class PromptLibraryService {
             notes: String(row.notes || ""),
             testRecords: JSON.parse(String(row.test_records_json || "[]")),
             sampleAssetId: row.sample_asset_id ? String(row.sample_asset_id) : null,
+            externalId: String(row.external_id || ""),
+            originType: String(row.origin_type || "muse_space"),
+            authorName: String(row.author_name || ""),
+            authorUrl: String(row.author_url || ""),
+            originalUrl: String(row.original_url || ""),
+            sourceRepo: String(row.source_repo || ""),
+            posterUrl: String(row.poster_url || ""),
+            videoUrl: String(row.video_url || ""),
+            hasPrompt: String(row.prompt_text || "").trim().length > 0,
             createdAt: String(row.created_at),
             updatedAt: String(row.updated_at),
         };
     }
 
-    listPrompts(filter?: { category?: string; tag?: string; search?: string; requiresReference?: "all" | "pure" | "ref" }): PromptLibraryItem[] {
+    listPrompts(filter?: {
+        category?: string;
+        tag?: string;
+        search?: string;
+        requiresReference?: "all" | "pure" | "ref";
+        originType?: string;
+        hasPrompt?: "all" | "yes" | "no";
+    }): PromptLibraryItem[] {
         const all = (this.storage.studioDb.db
-            .prepare("SELECT * FROM prompt_library ORDER BY updated_at DESC")
+            .prepare("SELECT * FROM prompt_library ORDER BY updated_at DESC, id ASC")
             .all() as Array<Record<string, unknown>>).map((r) => this.rowToItem(r));
 
         return all.filter((item) => {
             if (filter?.category && filter.category !== "all" && item.category !== filter.category) return false;
             if (filter?.requiresReference === "pure" && item.requiresReference) return false;
             if (filter?.requiresReference === "ref" && !item.requiresReference) return false;
+            if (filter?.originType && filter.originType !== "all" && item.originType !== filter.originType) return false;
+            if (filter?.hasPrompt === "yes" && !item.hasPrompt) return false;
+            if (filter?.hasPrompt === "no" && item.hasPrompt) return false;
             if (filter?.tag?.trim()) {
                 const want = filter.tag.trim().toLowerCase();
                 if (!item.tags.some((t) => t.toLowerCase().includes(want))) return false;
             }
             if (filter?.search?.trim()) {
                 const terms = filter.search.trim().toLowerCase().split(/\s+/);
-                const hay = `${item.title} ${item.category} ${item.sceneName} ${item.tags.join(" ")} ${item.promptText} ${item.notes}`.toLowerCase();
+                const hay = `${item.title} ${item.category} ${item.sceneName} ${item.tags.join(" ")} ${item.promptText} ${item.notes} ${item.authorName} ${item.sourceRepo} ${item.originalUrl} ${item.externalId}`.toLowerCase();
                 if (!terms.every((t) => hay.includes(t))) return false;
             }
             return true;
         });
+    }
+
+    originCounts(): Record<string, number> {
+        const rows = this.storage.studioDb.db
+            .prepare("SELECT origin_type AS origin, COUNT(*) AS c FROM prompt_library GROUP BY origin_type")
+            .all() as Array<{ origin?: string; c?: number }>;
+        const out: Record<string, number> = {};
+        for (const row of rows) out[String(row.origin || "muse_space")] = Number(row.c ?? 0);
+        return out;
     }
 
     getPrompt(id: string): PromptLibraryItem | null {
@@ -391,6 +428,7 @@ export class PromptLibraryService {
     async insertIntoCanvas(promptId: string, canvasProjectId: string, mode: "video" | "image" = "video"): Promise<{ projectId: string; nodeId: string }> {
         const item = this.getPrompt(promptId);
         if (!item) throw new Error("PROMPT_NOT_FOUND");
+        if (!item.promptText.trim()) throw new Error("PROMPT_TEXT_EMPTY");
         const rec = await this.storage.read<CanvasDocument>("projects", canvasProjectId);
         if (!rec?.value) throw new Error("CANVAS_PROJECT_NOT_FOUND");
         const doc = structuredClone(rec.value);
