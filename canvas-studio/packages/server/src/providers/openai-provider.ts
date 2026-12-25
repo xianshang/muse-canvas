@@ -274,6 +274,18 @@ export class OpenAICompatibleProvider implements ProviderAdapter {
         const translated = translateVideoRequest(req, caps);
         const model = req.model || this.config.defaultVideoModel || "muse-video-2";
         const muse2apiSchema = usesMuse2ApiVideoSchema(caps);
+        // muse2api 兼容通道的续接链（videos/audios 数组）通过 JSON data-url 透传；multipart 分支不携带这两个字段
+        const hasInputVideos = Boolean(req.inputVideos && req.inputVideos.length > 0);
+        const hasInputAudios = Boolean(req.inputAudios && req.inputAudios.length > 0);
+        if (muse2apiSchema && (hasInputVideos || hasInputAudios) && translated.useMultipart) {
+            translated.useMultipart = false;
+            translated.degradations.push({
+                param: hasInputVideos ? "videos" : "audios",
+                requested: hasInputVideos ? req.inputVideos!.length : req.inputAudios!.length,
+                applied: "json_data_url",
+                reason: "续接链需要透传上一镜成片 videos[] 与声线参考 audios[]，已从 multipart 切换为 JSON data-url 请求以确保字段送达。",
+            });
+        }
 
         let res: Response;
         if (translated.useMultipart) {
@@ -321,6 +333,7 @@ export class OpenAICompatibleProvider implements ProviderAdapter {
                 // muse2api 兼容：image=首帧，images=有序参考图（尾帧在最后），videos/video_mode 可选
                 if (translated.videoMode) payload.video_mode = translated.videoMode;
                 if (req.inputVideos && req.inputVideos.length > 0) payload.videos = req.inputVideos;
+                if (req.inputAudios && req.inputAudios.length > 0) payload.audios = req.inputAudios;
                 if (translated.firstFrame) {
                     payload.image = `data:${translated.firstFrame.mimeType};base64,${translated.firstFrame.buffer.toString("base64")}`;
                 }

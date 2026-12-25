@@ -13,11 +13,15 @@ export interface StudioProject {
     status: string;
     shotCount?: number;
     memory: {
-        characters: Array<{ name: string; description: string; assetId?: string; locked?: boolean }>;
+        characters: Array<{ name: string; description: string; assetId?: string; locked?: boolean; voice?: string }>;
         scenes: Array<{ name: string; description: string; assetId?: string }>;
         lastEpisodeNumber: number;
         lastEpisodeEndFrameAssetId?: string;
         lastEpisodeSummary?: string;
+        continuousEpisodes?: number[];
+        continuousEpisodeMode?: "extend" | "last_frame" | string;
+        qcMaxRetries?: number;
+        ttsVoice?: string;
     };
     createdAt: string;
     updatedAt: string;
@@ -86,6 +90,8 @@ export interface StoryboardShot {
     firstFrameAssetId?: string | null;
     lastFrameAssetId?: string | null;
     videoMode?: "standard" | "extend" | "edit" | string;
+    continueFromShotId?: string | null;
+    continuationMode?: "none" | "extend" | "last_frame" | string;
     videoAssetId: string | null;
     audioAssetId: string | null;
     status: "pending" | "image_ready" | "video_ready" | "failed";
@@ -157,6 +163,52 @@ export interface WorkspaceSnapshot {
     assets: StudioAsset[];
     audioTracks: AudioTrackItem[];
     exports: ExportJobItem[];
+    qcRecords?: ShotQcRecord[];
+    videoChain?: VideoChainStep[];
+}
+
+export interface ShotQcIssue {
+    code: string;
+    label: string;
+    detail?: string;
+    severity?: string;
+    [key: string]: unknown;
+}
+
+export interface ShotQcRecord {
+    id: string;
+    projectId: string;
+    shotId: string;
+    attemptNo: number;
+    generationKind: "generate" | "regenerate" | "feedback_reroll" | "manual_qc" | "chain" | string;
+    videoAssetId: string | null;
+    taskId: string | null;
+    promptUsed: string;
+    feedback: string;
+    metrics: Record<string, unknown>;
+    issues: ShotQcIssue[];
+    passed: boolean;
+    durationSec: number;
+    createdAt: string;
+}
+
+export interface VideoChainStep {
+    shotId: string;
+    episode: number;
+    scene: number;
+    shot: number;
+    title: string;
+    orderLabel: string;
+    continuation: {
+        mode: "extend" | "last_frame";
+        fromShotId: string;
+        fromTitle: string;
+        source: "explicit" | "episode";
+    } | null;
+    state: "ready" | "pending" | "blocked" | "failed";
+    reason?: string;
+    videoAssetId: string | null;
+    episodeContinuous: boolean;
 }
 
 export interface OverviewSnapshot {

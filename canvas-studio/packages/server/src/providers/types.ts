@@ -107,6 +107,8 @@ export interface VideoGenerationRequest {
     videoMode?: "extend" | "edit";
     /** 可选输入视频（data URL 或视频链接），配合 video_mode: "extend" 做续接 */
     inputVideos?: string[];
+    /** 可选输入音频参考（data URL，muse2api 兼容通道的 audios 字段），用于上一镜声线/音色/环境音延续 */
+    inputAudios?: string[];
     idempotencyKey: string;
 }
 

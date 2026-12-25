@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
+    Activity,
+    AlertTriangle,
     CheckCircle2,
     Clapperboard,
     Clock,
@@ -9,9 +11,11 @@ import {
     ExternalLink,
     Film,
     Image as ImageIcon,
+    Link2,
     Loader2,
     Lock,
     Maximize2,
+    Mic,
     Music,
     Plus,
     RefreshCw,
@@ -56,6 +60,43 @@ interface StudioPipelinePanelProps {
     onRegenerateShot: (shotId: string, kind: "image" | "video") => Promise<void>;
     onToggleAssetLock: (asset: StudioAsset) => Promise<void>;
     onAssembleVideo: (options: { bgmAssetId?: string; burnSubtitles: boolean; presetId: string }) => Promise<void>;
+    onToggleEpisodeContinuation?: (episode: number, enabled: boolean, mode?: "extend" | "last_frame") => Promise<void>;
+    onRunShotQc?: (shotId: string) => Promise<void>;
+    onFeedbackReroll?: (shotId: string, options?: { maxRetries?: number; feedback?: string }) => Promise<void>;
+    onSaveTtsVoice?: (ttsVoice: string, characterVoices?: Array<{ name: string; voice: string }>) => Promise<void>;
+    onSaveQcMaxRetries?: (maxRetries: number) => Promise<void>;
+    onGenerateNarration?: (shotId: string) => Promise<void>;
+}
+
+const CONTINUATION_MODE_LABEL: Record<string, string> = {
+    none: "不续接",
+    extend: "成片续拍 (extend)",
+    last_frame: "尾帧作首帧 (last_frame)",
+};
+
+const CHAIN_STATE_BADGE: Record<string, { label: string; cls: string }> = {
+    ready: { label: "链已就绪", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+    pending: { label: "待上游出片", cls: "bg-amber-50 text-amber-700 border-amber-200" },
+    blocked: { label: "上游未就绪 · 已阻断", cls: "bg-rose-50 text-rose-700 border-rose-200" },
+    failed: { label: "生成失败", cls: "bg-rose-50 text-rose-700 border-rose-200" },
+};
+
+const QC_KIND_LABEL: Record<string, string> = {
+    generate: "生成",
+    regenerate: "单镜重抽",
+    chain: "批量出片",
+    feedback_reroll: "带反馈重抽",
+    manual_qc: "手动质检",
+};
+
+function computeQcUsage(records: Array<{ attemptNo: number; generationKind: string }> | undefined): { used: number; total: number } {
+    const list = [...(records ?? [])].sort((a, b) => a.attemptNo - b.attemptNo);
+    let lastBase = -1;
+    list.forEach((r, idx) => {
+        if (r.generationKind === "generate" || r.generationKind === "regenerate" || r.generationKind === "chain") lastBase = idx;
+    });
+    const used = list.slice(lastBase + 1).filter((r) => r.generationKind === "feedback_reroll").length;
+    return { used, total: list.length };
 }
 
 const STAGE_META: Array<{ id: StageIndex; label: string; short: string }> = [
@@ -154,6 +195,12 @@ export function StudioPipelinePanel({
     onRegenerateShot,
     onToggleAssetLock,
     onAssembleVideo,
+    onToggleEpisodeContinuation,
+    onRunShotQc,
+    onFeedbackReroll,
+    onSaveTtsVoice,
+    onSaveQcMaxRetries,
+    onGenerateNarration,
 }: StudioPipelinePanelProps) {
     const [editingShotId, setEditingShotId] = useState<string | null>(null);
     const [draftShot, setDraftShot] = useState<{
@@ -168,6 +215,21 @@ export function StudioPipelinePanel({
     const [burnSubtitles, setBurnSubtitles] = useState(true);
     const [selectedBgmAssetId, setSelectedBgmAssetId] = useState("");
     const [exportPreset, setExportPreset] = useState("portrait_9_16_hd");
+    const [rerollMaxRetries, setRerollMaxRetries] = useState(1);
+    const [ttsVoiceInput, setTtsVoiceInput] = useState("");
+    const [charVoiceInputs, setCharVoiceInputs] = useState<Record<string, string>>({});
+    useEffect(() => {
+        setTtsVoiceInput(workspace?.project.memory.ttsVoice ?? "");
+        const next: Record<string, string> = {};
+        for (const c of workspace?.project.memory.characters ?? []) next[c.name] = c.voice ?? "";
+        setCharVoiceInputs(next);
+        setRerollMaxRetries(workspace?.project.memory.qcMaxRetries ?? 1);
+    }, [workspace?.project.id, workspace?.project.memory.ttsVoice, workspace?.project.memory.characters]);
+    useEffect(() => {
+        if (typeof workspace?.project.memory.qcMaxRetries === "number") {
+            setRerollMaxRetries(workspace.project.memory.qcMaxRetries);
+        }
+    }, [workspace?.project.id, workspace?.project.memory.qcMaxRetries]);
 
     useEffect(() => {
         setScriptSynopsis(workspace?.pipeline?.script?.synopsis ?? workspace?.project.logline ?? "");
@@ -184,6 +246,23 @@ export function StudioPipelinePanel({
     }, [workspace?.assets]);
 
     const stageStatuses = useMemo(() => computeStageStatuses(workspace, busyAction), [workspace, busyAction]);
+
+    const chainMap = useMemo(() => {
+        const m = new Map<string, NonNullable<WorkspaceSnapshot["videoChain"]>[number]>();
+        for (const step of workspace?.videoChain ?? []) m.set(step.shotId, step);
+        return m;
+    }, [workspace?.videoChain]);
+
+    const qcByShot = useMemo(() => {
+        const m = new Map<string, NonNullable<WorkspaceSnapshot["qcRecords"]>>();
+        for (const rec of workspace?.qcRecords ?? []) {
+            const list = m.get(rec.shotId) ?? [];
+            list.push(rec);
+            m.set(rec.shotId, list);
+        }
+        for (const list of m.values()) list.sort((a, b) => b.attemptNo - a.attemptNo);
+        return m;
+    }, [workspace?.qcRecords]);
 
     const startEditing = (shot: StoryboardShot) => {
         setEditingShotId(shot.id);
@@ -300,6 +379,10 @@ export function StudioPipelinePanel({
 
     const readyVideoShots = shots.filter((s) => Boolean(s.videoAssetId));
     const readyImageShots = shots.filter((s) => Boolean(s.imageAssetId));
+    const episodes = [...new Set(shots.map((s) => s.episode))].sort((a, b) => a - b);
+    const continuousEpisodes = project.memory.continuousEpisodes ?? [];
+    const episodeContinuationMode: "extend" | "last_frame" =
+        project.memory.continuousEpisodeMode === "last_frame" ? "last_frame" : "extend";
     const assembleCandidates = readyVideoShots.length > 0 ? readyVideoShots : readyImageShots;
     const audioAssets = workspace.assets.filter((a) => ["bgm", "voice", "sfx", "ambience"].includes(a.category));
     const latestExport: ExportJobItem | undefined = exportsList.find(
@@ -742,6 +825,133 @@ export function StudioPipelinePanel({
                         </div>
                     </div>
 
+                    {shots.length > 0 && (
+                        <div className="rounded-xl border border-violet-200/80 bg-violet-50/40 p-3 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="text-xs font-semibold text-violet-900 flex items-center gap-1.5">
+                                    <Link2 className="h-3.5 w-3.5" />
+                                    <span>续集链 · 整集连续续接</span>
+                                    <span className="text-[10px] font-normal text-violet-600">镜头接续 · 串行依赖执行</span>
+                                </div>
+                                <label className="inline-flex items-center gap-1 text-[11px] text-slate-600">
+                                    <span>带反馈重抽最多重试</span>
+                                    <select
+                                        value={rerollMaxRetries}
+                                        disabled={busyAction !== null || !onSaveQcMaxRetries}
+                                        onChange={(e) => {
+                                            const next = Number(e.target.value);
+                                            setRerollMaxRetries(next);
+                                            void onSaveQcMaxRetries?.(next);
+                                        }}
+                                        className="h-6 px-1 rounded border border-slate-200 bg-white text-[11px] text-slate-700"
+                                    >
+                                        {[1, 2, 3].map((n) => (
+                                            <option key={n} value={n}>
+                                                {n} 次
+                                            </option>
+                                        ))}
+                                    </select>
+                                </label>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-violet-200/70 bg-white/80 px-2.5 py-2">
+                                <span className="text-[11px] font-medium text-violet-900 inline-flex items-center gap-1">
+                                    <Mic className="h-3 w-3" />
+                                    <span>固定 TTS 音色</span>
+                                </span>
+                                <label className="inline-flex items-center gap-1 text-[10px] text-slate-500">
+                                    <span>项目旁白</span>
+                                    <input
+                                        value={ttsVoiceInput}
+                                        disabled={busyAction !== null}
+                                        onChange={(e) => setTtsVoiceInput(e.target.value)}
+                                        placeholder="如 zh-CN-XiaoxiaoNeural / alloy"
+                                        className="h-6 w-44 px-1.5 rounded border border-slate-200 bg-white text-[10px] text-slate-700"
+                                    />
+                                </label>
+                                {project.memory.characters.map((c) => (
+                                    <label key={c.name} className="inline-flex items-center gap-1 text-[10px] text-slate-500">
+                                        <span className="max-w-[72px] truncate" title={c.name}>
+                                            {c.name}
+                                        </span>
+                                        <input
+                                            value={charVoiceInputs[c.name] ?? ""}
+                                            disabled={busyAction !== null}
+                                            onChange={(e) =>
+                                                setCharVoiceInputs((prev) => ({ ...prev, [c.name]: e.target.value }))
+                                            }
+                                            placeholder="角色音色"
+                                            className="h-6 w-28 px-1.5 rounded border border-slate-200 bg-white text-[10px] text-slate-700"
+                                        />
+                                    </label>
+                                ))}
+                                <button
+                                    type="button"
+                                    disabled={busyAction !== null || !onSaveTtsVoice}
+                                    onClick={() =>
+                                        void onSaveTtsVoice?.(
+                                            ttsVoiceInput.trim(),
+                                            project.memory.characters.map((c) => ({
+                                                name: c.name,
+                                                voice: (charVoiceInputs[c.name] ?? "").trim(),
+                                            })),
+                                        )
+                                    }
+                                    className="h-6 px-2 rounded-md border border-violet-200 bg-violet-50 hover:bg-violet-100 disabled:opacity-45 text-[10px] font-medium text-violet-800 inline-flex items-center gap-1"
+                                >
+                                    <Save className="h-2.5 w-2.5" />
+                                    <span>保存音色</span>
+                                </button>
+                                <span className="text-[10px] text-slate-400">
+                                    整条分镜旁白默认复用同一音色；台词以「角色名：」开头时优先用该角色固定音色
+                                </span>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                                {episodes.map((ep) => {
+                                    const enabled = continuousEpisodes.includes(ep);
+                                    return (
+                                        <div
+                                            key={ep}
+                                            className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 ${
+                                                enabled ? "border-violet-300 bg-white" : "border-slate-200 bg-white/70"
+                                            }`}
+                                        >
+                                            <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 cursor-pointer select-none">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={enabled}
+                                                    disabled={busyAction !== null || !onToggleEpisodeContinuation}
+                                                    onChange={(e) =>
+                                                        void onToggleEpisodeContinuation?.(ep, e.target.checked, episodeContinuationMode)
+                                                    }
+                                                    className="rounded border-slate-300 text-violet-600"
+                                                />
+                                                <span>第 {ep} 集整集连续续接</span>
+                                            </label>
+                                            <select
+                                                value={episodeContinuationMode}
+                                                disabled={busyAction !== null || !onToggleEpisodeContinuation}
+                                                onChange={(e) =>
+                                                    void onToggleEpisodeContinuation?.(
+                                                        ep,
+                                                        enabled,
+                                                        e.target.value as "extend" | "last_frame",
+                                                    )
+                                                }
+                                                className="h-6 px-1 rounded border border-slate-200 bg-white text-[11px] text-slate-700"
+                                            >
+                                                <option value="extend">extend · 上一镜成片续拍</option>
+                                                <option value="last_frame">last_frame · 上一镜尾帧作首帧</option>
+                                            </select>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                            <div className="text-[11px] text-slate-500 leading-relaxed">
+                                开启后本集第 2 镜起自动续接同集上一镜（首镜不续接），批量出片按依赖顺序串行：上一镜失败或未成功出片时下游直接阻断，不调用 Provider、不消耗额度。也可在单镜卡片上单独指定续接方式与上一镜。
+                            </div>
+                        </div>
+                    )}
+
                     {shots.length === 0 ? (
                         <div className="rounded-xl border border-dashed border-slate-200 py-10 text-center text-xs text-slate-400">
                             当前项目暂无分镜卡片，可在左栏输入创意/分镜表或点击上方「新增分镜」。
@@ -755,6 +965,31 @@ export function StudioPipelinePanel({
                                 const vidAsset = shot.videoAssetId ? assetMap.get(shot.videoAssetId) : undefined;
                                 const retryingImg = busyAction === `retry:${shot.id}:image`;
                                 const retryingVid = busyAction === `retry:${shot.id}:video`;
+                                const chainStep = chainMap.get(shot.id);
+                                const qcRecords = qcByShot.get(shot.id) ?? [];
+                                const latestQc = qcRecords[0];
+                                const qcUsage = computeQcUsage(qcRecords);
+                                const effectiveMaxRetries = Math.max(project.memory.qcMaxRetries ?? 1, rerollMaxRetries);
+                                const runningQc = busyAction === `qc:${shot.id}`;
+                                const runningReroll = busyAction === `reroll:${shot.id}`;
+                                const contMode = (
+                                    shot.continuationMode && shot.continuationMode !== "none" && ["extend", "last_frame"].includes(shot.continuationMode)
+                                        ? shot.continuationMode
+                                        : chainStep?.continuation?.mode ?? "none"
+                                ) as "none" | "extend" | "last_frame";
+                                const prevCandidates = shots.filter((s) => s.id !== shot.id).sort((a, b) => a.sortOrder - b.sortOrder);
+                                const defaultPrev =
+                                    shots
+                                        .filter((s) => s.episode === shot.episode && s.sortOrder < shot.sortOrder)
+                                        .sort((a, b) => b.sortOrder - a.sortOrder)[0] ??
+                                    shots
+                                        .filter((s) => s.sortOrder < shot.sortOrder)
+                                        .sort((a, b) => b.sortOrder - a.sortOrder)[0] ??
+                                    null;
+                                const contPrevId = shot.continueFromShotId || defaultPrev?.id || "";
+                                const contFromShot = chainStep?.continuation
+                                    ? shots.find((s) => s.id === chainStep.continuation!.fromShotId)
+                                    : undefined;
 
                                 return (
                                     <div
@@ -970,7 +1205,24 @@ export function StudioPipelinePanel({
                                                         {shot.dialogue && (
                                                             <div className="text-[11px] text-indigo-700 bg-indigo-50/60 border border-indigo-100 rounded-lg px-2.5 py-1 flex items-center gap-1.5">
                                                                 <Music className="h-3 w-3 shrink-0" />
-                                                                <span className="truncate">{shot.dialogue}</span>
+                                                                <span className="truncate flex-1">{shot.dialogue}</span>
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={busyAction !== null || !onGenerateNarration}
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        void onGenerateNarration?.(shot.id);
+                                                                    }}
+                                                                    title="按项目/角色固定音色生成这句旁白 TTS，并绑定到本镜音轨"
+                                                                    className="shrink-0 h-5 px-1.5 rounded border border-indigo-200 bg-white hover:bg-indigo-50 disabled:opacity-45 text-[10px] font-medium text-indigo-700 inline-flex items-center gap-1"
+                                                                >
+                                                                    {busyAction === `narration:${shot.id}` ? (
+                                                                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                                                    ) : (
+                                                                        <Mic className="h-2.5 w-2.5" />
+                                                                    )}
+                                                                    <span>生成旁白（固定音色）</span>
+                                                                </button>
                                                             </div>
                                                         )}
 
@@ -986,6 +1238,217 @@ export function StudioPipelinePanel({
                                                                 ))}
                                                             </div>
                                                         )}
+
+                                                        {/* 续集链：单镜续接配置 + 链条状态 */}
+                                                        <div
+                                                            className="flex flex-wrap items-center gap-1.5 text-[10px] pt-1 border-t border-slate-100"
+                                                            onClick={(e) => e.stopPropagation()}
+                                                        >
+                                                            <span className="inline-flex items-center gap-1 text-slate-500">
+                                                                <Link2 className="h-3 w-3 text-violet-500" />
+                                                                <span>续接上一镜</span>
+                                                            </span>
+                                                            <select
+                                                                value={contMode}
+                                                                disabled={busyAction !== null}
+                                                                onChange={(e) => {
+                                                                    const next = e.target.value as "none" | "extend" | "last_frame";
+                                                                    void onSaveShot(shot.id, {
+                                                                        continuationMode: next,
+                                                                        continueFromShotId:
+                                                                            next === "none" ? null : shot.continueFromShotId || defaultPrev?.id || null,
+                                                                    });
+                                                                }}
+                                                                className="h-6 px-1 rounded border border-slate-200 bg-white text-[10px] text-slate-700"
+                                                            >
+                                                                <option value="none">不续接</option>
+                                                                <option value="extend">成片续拍 extend</option>
+                                                                <option value="last_frame">尾帧作首帧 last_frame</option>
+                                                            </select>
+                                                            {contMode !== "none" && (
+                                                                <select
+                                                                    value={contPrevId}
+                                                                    disabled={busyAction !== null}
+                                                                    onChange={(e) =>
+                                                                        void onSaveShot(shot.id, {
+                                                                            continueFromShotId: e.target.value || null,
+                                                                            continuationMode: contMode,
+                                                                        })
+                                                                    }
+                                                                    className="h-6 px-1 rounded border border-slate-200 bg-white text-[10px] text-slate-700 max-w-[190px]"
+                                                                >
+                                                                    <option value="">选择上一镜…</option>
+                                                                    {prevCandidates.map((s) => (
+                                                                        <option key={s.id} value={s.id}>
+                                                                            E{s.episode}S{s.scene}-镜{s.shot} {s.title}
+                                                                        </option>
+                                                                    ))}
+                                                                </select>
+                                                            )}
+                                                            {chainStep?.continuation && (
+                                                                <span
+                                                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border ${
+                                                                        CHAIN_STATE_BADGE[chainStep.state]?.cls ??
+                                                                        "bg-slate-100 text-slate-600 border-slate-200"
+                                                                    }`}
+                                                                    title={
+                                                                        chainStep.reason ||
+                                                                        `续接自 ${chainStep.continuation.fromTitle}（${
+                                                                            chainStep.continuation.source === "episode"
+                                                                                ? "整集连续续接"
+                                                                                : "单镜指定"
+                                                                        }）`
+                                                                    }
+                                                                >
+                                                                    {CHAIN_STATE_BADGE[chainStep.state]?.label ?? chainStep.state} · 续接自{" "}
+                                                                    {contFromShot
+                                                                        ? `E${contFromShot.episode}S${contFromShot.scene}-镜${contFromShot.shot}`
+                                                                        : ""}
+                                                                    「{chainStep.continuation.fromTitle}」
+                                                                    {chainStep.continuation.source === "episode" ? "（整集）" : ""}
+                                                                </span>
+                                                            )}
+                                                            {chainStep?.reason && chainStep.state !== "ready" && (
+                                                                <span className="text-rose-600">{chainStep.reason}</span>
+                                                            )}
+                                                            {chainStep?.continuation && chainStep.audioReference && (
+                                                                <span
+                                                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border ${
+                                                                        chainStep.audioReference.available
+                                                                            ? "bg-sky-50 text-sky-700 border-sky-200"
+                                                                            : "bg-slate-100 text-slate-500 border-slate-200"
+                                                                    }`}
+                                                                    title={chainStep.audioReference.note}
+                                                                >
+                                                                    <Mic className="h-2.5 w-2.5" />
+                                                                    <span>
+                                                                        {chainStep.audioReference.available
+                                                                            ? "声线参考：上一镜音轨 audios"
+                                                                            : "上一镜无音轨 · 已跳过声线参考"}
+                                                                    </span>
+                                                                </span>
+                                                            )}
+                                                        </div>
+
+                                                        {/* 自动质检与带反馈重抽 */}
+                                                        <div
+                                                            className="rounded-lg border border-slate-200 bg-slate-50/60 px-2.5 py-2 space-y-1.5"
+                                                            onClick={(e) => e.stopPropagation()}
+                                                        >
+                                                            <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                                                                <span className="inline-flex items-center gap-1 font-medium text-slate-600">
+                                                                    <Activity className="h-3 w-3 text-emerald-600" />
+                                                                    <span>本地质检</span>
+                                                                </span>
+                                                                {latestQc ? (
+                                                                    <span
+                                                                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border ${
+                                                                            latestQc.passed
+                                                                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                                                                : "bg-rose-50 text-rose-700 border-rose-200"
+                                                                        }`}
+                                                                    >
+                                                                        {latestQc.passed ? (
+                                                                            <CheckCircle2 className="h-2.5 w-2.5" />
+                                                                        ) : (
+                                                                            <AlertTriangle className="h-2.5 w-2.5" />
+                                                                        )}
+                                                                        <span>
+                                                                            第 {latestQc.attemptNo} 次尝试 ·{" "}
+                                                                            {latestQc.passed
+                                                                                ? "全部通过"
+                                                                                : `未通过（${latestQc.issues.length} 项）`}
+                                                                        </span>
+                                                                    </span>
+                                                                ) : (
+                                                                    <span className="text-slate-400">尚未质检</span>
+                                                                )}
+                                                                <span className="text-slate-400">
+                                                                    历史 {qcUsage.total} 条 · 带反馈重抽已用 {qcUsage.used}/
+                                                                    {effectiveMaxRetries}
+                                                                </span>
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={busyAction !== null || !shot.videoAssetId || !onRunShotQc}
+                                                                    onClick={() => void onRunShotQc?.(shot.id)}
+                                                                    title={
+                                                                        shot.videoAssetId
+                                                                            ? "用纯本地 ffmpeg 检测时长/黑场/曝光/模糊/静帧并写入质检记录"
+                                                                            : "先生成视频成片后再质检"
+                                                                    }
+                                                                    className="ml-auto h-6 px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-45 text-[10px] font-medium text-slate-700 inline-flex items-center gap-1"
+                                                                >
+                                                                    {runningQc ? (
+                                                                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                                                    ) : (
+                                                                        <Activity className="h-2.5 w-2.5" />
+                                                                    )}
+                                                                    <span>质检</span>
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={
+                                                                        busyAction !== null ||
+                                                                        !shot.videoAssetId ||
+                                                                        !latestQc ||
+                                                                        latestQc.passed ||
+                                                                        qcUsage.used >= effectiveMaxRetries ||
+                                                                        !onFeedbackReroll
+                                                                    }
+                                                                    title={
+                                                                        !shot.videoAssetId
+                                                                            ? "先生成视频成片"
+                                                                            : !latestQc
+                                                                              ? "先点击「质检」生成本地质检结果"
+                                                                              : latestQc.passed
+                                                                                ? "最近一次质检已通过，无需重抽"
+                                                                                : qcUsage.used >= effectiveMaxRetries
+                                                                                  ? "已达带反馈重抽上限，系统不会自动继续扣额度"
+                                                                                  : "把具体质检问题拼进提示词重抽（点击后需人工确认额度消耗）"
+                                                                    }
+                                                                    onClick={() =>
+                                                                        void onFeedbackReroll?.(shot.id, {
+                                                                            maxRetries: effectiveMaxRetries,
+                                                                        })
+                                                                    }
+                                                                    className="h-6 px-2 rounded-md border border-amber-200 bg-amber-50 hover:bg-amber-100 disabled:opacity-45 text-[10px] font-medium text-amber-800 inline-flex items-center gap-1"
+                                                                >
+                                                                    {runningReroll ? (
+                                                                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                                                    ) : (
+                                                                        <RefreshCw className="h-2.5 w-2.5" />
+                                                                    )}
+                                                                    <span>带反馈重抽</span>
+                                                                </button>
+                                                            </div>
+                                                            {latestQc && latestQc.issues.length > 0 && (
+                                                                <div className="flex flex-wrap gap-1">
+                                                                    {latestQc.issues.map((issue, i) => (
+                                                                        <span
+                                                                            key={i}
+                                                                            className="text-[10px] px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200/70"
+                                                                            title={issue.detail}
+                                                                        >
+                                                                            {issue.label}
+                                                                        </span>
+                                                                    ))}
+                                                                </div>
+                                                            )}
+                                                            {latestQc && (
+                                                                <div
+                                                                    className={`text-[10px] ${
+                                                                        latestQc.passed ? "text-emerald-700" : "text-slate-500"
+                                                                    }`}
+                                                                >
+                                                                    最近一次尝试 #{latestQc.attemptNo}（
+                                                                    {QC_KIND_LABEL[latestQc.generationKind] ?? latestQc.generationKind}）·{" "}
+                                                                    {latestQc.createdAt.slice(0, 19).replace("T", " ")}
+                                                                    {latestQc.passed
+                                                                        ? " · 时长/黑场/曝光/模糊/静帧均达标"
+                                                                        : " · 可点击「带反馈重抽」按问题修正"}
+                                                                </div>
+                                                            )}
+                                                        </div>
                                                     </>
                                                 )}
                                             </div>

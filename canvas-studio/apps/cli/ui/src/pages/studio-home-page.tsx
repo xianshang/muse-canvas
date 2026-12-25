@@ -355,6 +355,8 @@ export default function StudioHomePage() {
                     assets: res.data.assets,
                     audioTracks: res.data.audioTracks,
                     exports: res.data.exports,
+                    qcRecords: res.data.qcRecords,
+                    videoChain: res.data.videoChain,
                 };
                 setWorkspace(ws);
                 if (
@@ -698,7 +700,7 @@ export default function StudioHomePage() {
             const pipelineId = explicitPipelineId || workspace?.pipeline?.id;
             const projectId = explicitProjectId || activeProjectId;
             if (!pipelineId || !projectId) return null;
-            setBusyAction("videos");
+            setBusyAction("run_videos");
             try {
                 const gates = workspace?.pipeline?.gates;
                 if (gates && !gates.renderApproved) {
@@ -722,7 +724,23 @@ export default function StudioHomePage() {
                 setFocusedStage(4);
                 setAssetTab("media");
                 setCanvasRevision((r) => r + 1);
-                showToast("ok", "分镜视频批量生成完成");
+                const data = res.data as
+                    | { chain?: Array<{ state: string; reason?: string }> }
+                    | undefined;
+                const chain = data?.chain ?? [];
+                const doneCount = chain.filter((s) => s.state === "completed").length;
+                const blockedCount = chain.filter((s) => s.state === "blocked").length;
+                const failedCount = chain.filter((s) => s.state === "failed").length;
+                if (chain.length > 0 && doneCount === 0) {
+                    showToast("err", `分镜视频未成功出片：失败 ${failedCount} 镜，下游阻断 ${blockedCount} 镜（未自动继续调用 Provider）`);
+                } else {
+                    showToast(
+                        "ok",
+                        `分镜视频批量生成完成：成功 ${doneCount || chain.length} 镜${blockedCount ? `，续接下游阻断 ${blockedCount} 镜` : ""}${
+                            failedCount ? `，失败 ${failedCount} 镜` : ""
+                        }（已自动写入本地质检记录）`,
+                    );
+                }
                 return updated;
             } finally {
                 setBusyAction(null);
@@ -961,11 +979,248 @@ export default function StudioHomePage() {
                 await loadOverview();
                 setAssetTab(kind === "video" ? "media" : "images");
                 setCanvasRevision((r) => r + 1);
+                const data = res.data as
+                    | {
+                          qc?: { passed: boolean; attemptNo: number; issues?: Array<{ label: string }> } | null;
+                          continuation?: { mode: string; fromShotTitle: string } | null;
+                      }
+                    | undefined;
+                if (kind === "video") {
+                    const cont = data?.continuation;
+                    const qc = data?.qc;
+                    let msg = cont
+                        ? `续集链续接重抽完成（${cont.mode === "extend" ? "上一镜成片续拍 extend" : "上一镜尾帧作首帧 last_frame"}，续接自「${cont.fromShotTitle}」）`
+                        : "单镜视频重抽完成（已固定角色/场景/首帧参考，不承诺 seed 确定性）";
+                    if (qc) {
+                        msg += qc.passed
+                            ? ` · 本地质检通过（第 ${qc.attemptNo} 次尝试）`
+                            : ` · 本地质检发现问题：${(qc.issues ?? []).map((i) => i.label).join("、")}（可点击「带反馈重抽」修正）`;
+                    }
+                    showToast(qc && !qc.passed ? "err" : "ok", msg);
+                } else {
+                    showToast("ok", "单镜分镜图重绘完成（已固定角色/场景参考）");
+                }
+            } finally {
+                setBusyAction(null);
+            }
+        },
+        [activeProjectId, loadOverview, loadWorkspace, showToast],
+    );
+
+    const handleToggleEpisodeContinuation = useCallback(
+        async (episode: number, enabled: boolean, mode?: "extend" | "last_frame") => {
+            if (!activeProjectId) return;
+            setBusyAction(`continuation:${episode}`);
+            try {
+                const res = await studioFetch(`/api/studio/projects/${encodeURIComponent(activeProjectId)}/continuation`, {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ episode, enabled, ...(mode ? { mode } : {}) }),
+                });
+                if (!res.ok) {
+                    showToast("err", res.error || "更新整集连续续接失败");
+                    return;
+                }
+                await loadWorkspace(activeProjectId, { autoStage: false });
+                setCanvasRevision((r) => r + 1);
                 showToast(
                     "ok",
-                    kind === "video"
-                        ? "单镜视频重抽完成（已固定角色/场景/首帧参考，不承诺 seed 确定性）"
-                        : "单镜分镜图重绘完成（已固定角色/场景参考）",
+                    enabled
+                        ? `第 ${episode} 集已开启整集连续续接（${mode === "last_frame" ? "上一镜尾帧作首帧" : "上一镜成片续拍"}），第 2 镜起自动续接上一镜`
+                        : `第 ${episode} 集已关闭整集连续续接`,
+                );
+            } finally {
+                setBusyAction(null);
+            }
+        },
+        [activeProjectId, loadWorkspace, showToast],
+    );
+
+    const handleRunShotQc = useCallback(
+        async (shotId: string) => {
+            if (!activeProjectId) return;
+            setBusyAction(`qc:${shotId}`);
+            try {
+                const res = await studioFetch(
+                    `/api/studio/projects/${encodeURIComponent(activeProjectId)}/shots/${encodeURIComponent(shotId)}/qc`,
+                    {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({}),
+                    },
+                );
+                if (!res.ok) {
+                    showToast("err", res.error || "本地质检失败");
+                    return;
+                }
+                const data = res.data as
+                    | { record?: { passed: boolean; attemptNo: number; issues?: Array<{ label: string }> } }
+                    | undefined;
+                await loadWorkspace(activeProjectId, { autoStage: false });
+                const rec = data?.record;
+                if (rec) {
+                    showToast(
+                        rec.passed ? "ok" : "err",
+                        rec.passed
+                            ? `本地质检通过（第 ${rec.attemptNo} 次尝试）：时长/黑场/曝光/模糊/静帧全部达标`
+                            : `本地质检未通过（第 ${rec.attemptNo} 次尝试）：${(rec.issues ?? []).map((i) => i.label).join("、")}。可点击「带反馈重抽」按问题修正。`,
+                    );
+                }
+            } finally {
+                setBusyAction(null);
+            }
+        },
+        [activeProjectId, loadWorkspace, showToast],
+    );
+
+    const handleFeedbackReroll = useCallback(
+        async (shotId: string, options?: { maxRetries?: number; feedback?: string }) => {
+            if (!activeProjectId || !workspace) return;
+            const shot = workspace.shots.find((s) => s.id === shotId);
+            const records = (workspace.qcRecords ?? [])
+                .filter((r) => r.shotId === shotId)
+                .sort((a, b) => b.attemptNo - a.attemptNo);
+            const latest = records[0];
+            if (!latest) {
+                showToast("err", "请先点击「质检」生成本地质检结果，再带反馈重抽");
+                return;
+            }
+            const labels = latest.issues.map((i) => i.label).join("、") || "未通过";
+            const maxRetries = options?.maxRetries ?? workspace.project.memory.qcMaxRetries ?? 1;
+            const confirmed = window.confirm(
+                `即将调用上游模型重抽「${shot?.title ?? shotId}」的视频，会消耗模型额度。\n\n将把以下质检问题拼入提示词：${labels}\n最多允许带反馈重抽 ${maxRetries} 次，旧版本视频资产保留不覆盖。\n\n确认继续吗？`,
+            );
+            if (!confirmed) return;
+            setBusyAction(`reroll:${shotId}`);
+            try {
+                const res = await studioFetch(
+                    `/api/studio/projects/${encodeURIComponent(activeProjectId)}/shots/${encodeURIComponent(shotId)}/qc-reroll`,
+                    {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            confirm: true,
+                            maxRetries,
+                            ...(options?.feedback ? { feedback: options.feedback } : {}),
+                        }),
+                    },
+                );
+                if (!res.ok) {
+                    showToast("err", res.error || "带反馈重抽失败");
+                    return;
+                }
+                const data = res.data as
+                    | { qc?: { passed: boolean; attemptNo: number; issues?: Array<{ label: string }> } | null }
+                    | undefined;
+                await loadWorkspace(activeProjectId, { autoStage: false });
+                await loadOverview();
+                setCanvasRevision((r) => r + 1);
+                const qc = data?.qc;
+                if (qc) {
+                    showToast(
+                        qc.passed ? "ok" : "err",
+                        qc.passed
+                            ? `带反馈重抽完成，第 ${qc.attemptNo} 次尝试本地质检通过（旧版本资产已保留）`
+                            : `带反馈重抽完成，第 ${qc.attemptNo} 次尝试仍有问题：${(qc.issues ?? []).map((i) => i.label).join("、")}（旧版本资产已保留）`,
+                    );
+                } else {
+                    showToast("ok", "带反馈重抽完成（旧版本资产已保留，未覆盖）");
+                }
+            } finally {
+                setBusyAction(null);
+            }
+        },
+        [activeProjectId, loadOverview, loadWorkspace, showToast, workspace],
+    );
+
+    const handleSaveTtsVoice = useCallback(
+        async (ttsVoice: string, characterVoices?: Array<{ name: string; voice: string }>) => {
+            if (!activeProjectId) return;
+            setBusyAction("voice");
+            try {
+                const res = await studioFetch(`/api/studio/projects/${encodeURIComponent(activeProjectId)}/voice`, {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        ttsVoice: ttsVoice.trim() ? ttsVoice.trim() : null,
+                        ...(characterVoices && characterVoices.length > 0 ? { characters: characterVoices } : {}),
+                    }),
+                });
+                if (!res.ok) {
+                    showToast("err", res.error || "保存固定 TTS 音色失败");
+                    return;
+                }
+                await loadWorkspace(activeProjectId, { autoStage: false });
+                showToast(
+                    "ok",
+                    ttsVoice.trim()
+                        ? `已保存项目固定旁白音色：${ttsVoice.trim()}（整条分镜旁白默认复用同一音色）`
+                        : "已保存固定 TTS 音色设置（项目旁白音色已清空，将回退默认音色）",
+                );
+            } finally {
+                setBusyAction(null);
+            }
+        },
+        [activeProjectId, loadWorkspace, showToast],
+    );
+
+    const handleSaveQcMaxRetries = useCallback(
+        async (maxRetries: number) => {
+            if (!activeProjectId) return;
+            setBusyAction("qc-max-retries");
+            try {
+                const res = await studioFetch(`/api/studio/projects/${encodeURIComponent(activeProjectId)}/voice`, {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ qcMaxRetries: maxRetries }),
+                });
+                if (!res.ok) {
+                    showToast("err", res.error || "保存带反馈重抽重试上限失败");
+                    return;
+                }
+                await loadWorkspace(activeProjectId, { autoStage: false });
+                showToast("ok", `带反馈重抽最多重试已设为 ${maxRetries} 次（每次重抽仍需人工确认，不会自动扣额度）`);
+            } finally {
+                setBusyAction(null);
+            }
+        },
+        [activeProjectId, loadWorkspace, showToast],
+    );
+
+    const handleGenerateNarration = useCallback(
+        async (shotId: string) => {
+            if (!activeProjectId) return;
+            setBusyAction(`narration:${shotId}`);
+            try {
+                const res = await studioFetch(
+                    `/api/studio/projects/${encodeURIComponent(activeProjectId)}/shots/${encodeURIComponent(shotId)}/narration`,
+                    {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({}),
+                    },
+                );
+                if (!res.ok) {
+                    showToast("err", res.error || "生成旁白配音失败");
+                    return;
+                }
+                const data = res.data as
+                    | { voice?: string; voiceSource?: string; model?: string; text?: string }
+                    | undefined;
+                const sourceLabel =
+                    data?.voiceSource === "project"
+                        ? "项目固定旁白音色"
+                        : data?.voiceSource === "character"
+                          ? "角色固定音色"
+                          : data?.voiceSource === "explicit"
+                            ? "手动指定"
+                            : "默认音色";
+                await loadWorkspace(activeProjectId, { autoStage: false });
+                await loadOverview();
+                setCanvasRevision((r) => r + 1);
+                showToast(
+                    "ok",
+                    `旁白配音已生成并绑定本镜（音色 ${data?.voice ?? "?"} · ${sourceLabel}${data?.model ? ` · ${data.model}` : ""}）`,
                 );
             } finally {
                 setBusyAction(null);
@@ -1170,6 +1425,12 @@ export default function StudioHomePage() {
                         onAssembleVideo={async (opts) => {
                             await runAssembleVideo(opts);
                         }}
+                        onToggleEpisodeContinuation={handleToggleEpisodeContinuation}
+                        onRunShotQc={handleRunShotQc}
+                        onFeedbackReroll={handleFeedbackReroll}
+                        onSaveTtsVoice={handleSaveTtsVoice}
+                        onSaveQcMaxRetries={handleSaveQcMaxRetries}
+                        onGenerateNarration={handleGenerateNarration}
                     />
                 </main>
 

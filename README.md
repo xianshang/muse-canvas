@@ -46,6 +46,16 @@ python3 p2/import_awesome_muse.py --dry-run           # 仅预览变更
 - **muse2api 首尾帧适配**：`OpenAICompatibleProvider` 探测到上游为 muse2api（或显式选择 `compat_endpoint` 驱动模式）时，把 OpenAI 风格 `first_frame` 映射为 `image`；存在 `last_frame` 时将其追加为 `images` 最后一张参考图，并在提示词中明确说明「最后一张参考图是目标结束画面（尾帧）」，同时按需发送 `video_mode`（`standard` / `extend` / `edit`）与 `videos` 续接链；对原生支持 `last_frame` 的上游保持 `first_frame` / `last_frame` 原样透传。渠道能力语义区分 `last_frame_mode: native`（原生透传）与 `image_append`（muse2api 尾帧参考图适配），降级说明如实反映非原生尾帧约束。
 - **固定参考重抽**：分镜单镜重绘/重抽（`POST /api/studio/projects/:projectId/shots/:shotId/regenerate` 与流水线卡片按钮）始终锁定 `characterAssetIds`、`sceneAssetId` 与视频首帧 `firstFrameAssetId`（缺省回退 `imageAssetId`），支持可选 `lastFrameAssetId` 与 `videoMode`；保持原提示词、画幅比例、`durationSec` 与参考图顺序不变，并在响应中返回 `lockedReferences`。界面文案为「固定角色/场景/首帧参考重抽」，不承诺 seed 确定性。
 
+## 续集链、自动质检与固定 TTS 音色
+
+以下能力为独立实现（思路参考 reelgraph-studio 的「续集链」与「自动质检重抽」，未使用其代码或任何资源），全部基于本地 SQLite 与本地 FFmpeg/ffprobe，批量出片与重抽仍受人工确认约束：
+
+- **视频续集链（镜头接续）**：分镜记录新增 `continueFromShotId` / `continuationMode`。可在流水线卡片为单镜指定「续接上一镜」，或通过 `PATCH /api/studio/projects/:projectId/continuation` 按集开启「整集连续续接」（`extend` 成片续拍 / `last_frame` 尾帧作首帧）。续接时自动附加连续性约束（人物、服装、场景、光线、动作惯性、镜头轴线连续）：`extend` 把上一镜成片经 `videos` / `inputVideos` 加 `video_mode: "extend"` 传给 muse2api 兼容通道；`last_frame` 用 FFmpeg 抽取上一镜尾帧作为本镜首帧，并保持「尾帧首帧 → 本镜尾帧（如有）→ 角色定妆图 → 场景图 → 原分镜首帧」的参考顺序，不乱序。`GET /api/studio/projects/:projectId/video-chain` 返回整条链状态；批量出片按依赖顺序串行执行，上一镜未出片或失败时下游标记 `blocked` 且不调用 Provider，UI 逐镜显示链状态徽章。
+- **上一镜音轨声线参考**：续接时从上一镜成片提取音轨（mp3，失败回退 wav）并缓存为项目内 `continuation_audio` 资产，通过 muse2api 兼容通道的 `audios` 字段随下一镜提交（此时强制 multipart 上传），提示词补充声线、音色与环境音与上一段保持一致；若上一镜成片没有音轨则跳过 `audios`，并在链条状态与卡片上标明「上一镜无音轨 · 已跳过声线参考」。
+- **纯本地自动质检**：视频生成完成后由 ffprobe/ffmpeg 自动检测时长达标（容差 20%，最小 0.5s）、黑场（`blackdetect`）、过曝/欠曝（`signalstats` 平均亮度阈值）、模糊（`blurdetect` 块模糊度）与静帧（`freezedetect`），不做需要外部视觉 Provider 的人脸相似度漂移检测。每次尝试的指标、问题项（如 `0.0–3.0s 静帧`、`0–2s 黑场`、时长不足）与是否通过写入 SQLite `shot_qc_records`，`GET /api/studio/projects/:projectId/shots/:shotId/qc` 可查看该镜头全部历史；流水线卡片显示上次质检结果、问题标签与「已用 / 上限」重抽次数。
+- **带问题反馈重抽**：`POST /api/studio/projects/:projectId/shots/:shotId/qc-reroll` 必须携带 `confirm: true`（界面先弹出确认，说明消耗额度与具体问题）；后端把问题清单拼成「【质检问题修正要求】…」附加修正说明并入提示词重抽，同时仍锁定原角色/场景/首尾帧参考。重试上限默认 1 次，可在流水线「带反馈重抽最多重试」设为 1–3 次并持久化到项目记忆（`PATCH /api/studio/projects/:projectId/voice` 的 `qcMaxRetries`），达到上限返回 409 `QC_RETRY_LIMIT`，不会自动无限扣额度；新视频作为新资产保存并通过 `parentAssetId` 指向旧版本，历史尝试记录不覆盖。
+- **固定 TTS 音色（旁白/台词一致）**：`PATCH /api/studio/projects/:projectId/voice` 可为项目设置固定旁白音色 `ttsVoice` 并为每个角色设置固定音色 `characters[].voice`；`POST /api/studio/projects/:projectId/shots/:shotId/narration`（卡片「生成旁白（固定音色）」按钮）按「显式指定 > 台词开头「角色名：」对应的角色音色 > 项目固定旁白音色 > 默认音色」解析音色，自动去掉「旁白：」/角色名前缀后送入 TTS，并把音色与来源写入音轨资产标签与 metadata，与既有 FFmpeg 合片、字幕与 BGM 压低混音直接衔接。
+
 ## 界面效果图
 
 以下均为本地运行统一工作台（`./start.sh`，`http://127.0.0.1:17371`）在 1440×900 桌面视口下的实景截图（mock 模式）：
@@ -79,6 +89,16 @@ python3 p2/import_awesome_muse.py --dry-run           # 仅预览变更
 ![渠道尾帧语义选项](docs/images/studio-tail-frame-options.png)
 
 ![Provider 视频驱动模式](docs/images/studio-provider-mode.png)
+
+### 3.2 续集链、自动质检与固定 TTS 音色（`/` 流水线）
+
+分镜区顶部可开启「整集连续续接」并设定项目/角色固定 TTS 音色与带反馈重抽上限；每镜卡片显示续接方式、链状态徽章、声线参考状态与本地质检结果（历史尝试、问题标签、已用/上限、质检与带反馈重抽按钮）：
+
+![续集链与固定 TTS 音色设置](docs/images/continuation-chain-ui.png)
+
+![续接链状态与上一镜音轨声线参考](docs/images/audio-voice-reference.png)
+
+![本地质检结果与带反馈重抽](docs/images/qc-feedback-reroll.png)
 
 ### 4. 短剧工具箱与 PIL 封面生成（`/toolbox`）
 

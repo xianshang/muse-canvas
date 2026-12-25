@@ -73,6 +73,8 @@ export class StudioDatabase {
                 first_frame_asset_id TEXT,
                 last_frame_asset_id TEXT,
                 video_mode TEXT DEFAULT 'standard',
+                continue_from_shot_id TEXT,
+                continuation_mode TEXT DEFAULT 'none',
                 video_asset_id TEXT,
                 audio_asset_id TEXT,
                 status TEXT NOT NULL DEFAULT 'pending',
@@ -83,6 +85,25 @@ export class StudioDatabase {
             );
             CREATE INDEX IF NOT EXISTS idx_storyboard_project_order
                 ON storyboard_shots(project_id, episode, scene, sort_order, shot);
+
+            CREATE TABLE IF NOT EXISTS shot_qc_records (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                shot_id TEXT NOT NULL,
+                attempt_no INTEGER NOT NULL DEFAULT 1,
+                generation_kind TEXT NOT NULL DEFAULT 'generate',
+                video_asset_id TEXT,
+                task_id TEXT,
+                prompt_used TEXT NOT NULL DEFAULT '',
+                feedback TEXT NOT NULL DEFAULT '',
+                metrics_json TEXT NOT NULL DEFAULT '{}',
+                issues_json TEXT NOT NULL DEFAULT '[]',
+                passed INTEGER NOT NULL DEFAULT 0,
+                duration_sec REAL NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_shot_qc_shot ON shot_qc_records(shot_id, created_at);
+            CREATE INDEX IF NOT EXISTS idx_shot_qc_project ON shot_qc_records(project_id, created_at);
 
             CREATE TABLE IF NOT EXISTS studio_assets (
                 id TEXT PRIMARY KEY,
@@ -245,6 +266,8 @@ export class StudioDatabase {
             ["first_frame_asset_id", "TEXT"],
             ["last_frame_asset_id", "TEXT"],
             ["video_mode", "TEXT DEFAULT 'standard'"],
+            ["continue_from_shot_id", "TEXT"],
+            ["continuation_mode", "TEXT DEFAULT 'none'"],
         ];
         for (const [column, definition] of shotColumnMigrations) {
             if (!shotColumns.has(column)) {
@@ -293,6 +316,7 @@ export class StudioDatabase {
             pipelines: count("agent_pipelines"),
             videoExports: count("video_export_jobs"),
             audioTracks: count("audio_tracks"),
+            qcRecords: count("shot_qc_records"),
         };
     }
 

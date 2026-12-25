@@ -2,6 +2,27 @@ import type { StoryboardShotRecord } from "./storyboard.js";
 
 export type RegenerateKind = "image" | "video";
 export type ShotVideoMode = "standard" | "extend" | "edit";
+export interface ContinuationAudioReference {
+    /** 上一镜成片是否成功提取到音轨并作为 audios 参考传入 */
+    available: boolean;
+    audioAssetId: string | null;
+    fromVideoAssetId: string;
+    format?: string;
+    note: string;
+}
+
+export interface ContinuationInfo {
+    mode: "extend" | "last_frame";
+    fromShotId: string;
+    fromShotTitle: string;
+    fromVideoAssetId: string;
+    source: "explicit" | "episode";
+    /** last_frame 模式下首帧来源：上一镜视频抽帧 / 上一镜尾帧资产 / 上一镜分镜图回退 */
+    firstFrameSource?: "previous_last_frame" | "previous_last_frame_asset" | "previous_image";
+    /** 上一镜声线/环境音参考（提取自上一镜成片音轨，通过 muse2api audios 字段传入；无音轨时 available=false 并在 UI 标明） */
+    audioReference?: ContinuationAudioReference | null;
+    note: string;
+}
 
 export interface LockedRegeneratePlan {
     kind: RegenerateKind;
@@ -21,6 +42,7 @@ export interface LockedRegeneratePlan {
         prompt: string;
         videoMode?: ShotVideoMode;
         note: string;
+        continuation?: ContinuationInfo | null;
     };
 }
 

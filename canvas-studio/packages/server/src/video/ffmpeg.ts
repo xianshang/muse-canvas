@@ -151,7 +151,7 @@ const MIME_TO_EXT: Record<string, string> = {
     "image/webp": "webp",
 };
 
-function runCommand(
+export function runCommand(
     command: string,
     args: string[],
     options?: { onStderrLine?: (line: string) => void; onSpawn?: (proc: ChildProcess) => void; signal?: AbortSignal },

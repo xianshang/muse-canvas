@@ -420,6 +420,9 @@ export class ProviderManager {
                     const inputVideos = Array.isArray(current.params.inputVideos)
                         ? current.params.inputVideos.filter((v): v is string => typeof v === "string")
                         : undefined;
+                    const inputAudios = Array.isArray(current.params.inputAudios)
+                        ? current.params.inputAudios.filter((v): v is string => typeof v === "string")
+                        : undefined;
                     let handle = await activeAdapter.createVideoTask({
                         model: current.model,
                         prompt: current.prompt,
@@ -432,6 +435,7 @@ export class ProviderManager {
                         references: restRefs,
                         videoMode,
                         inputVideos,
+                        inputAudios,
                         idempotencyKey: current.idempotencyKey,
                     });
                     this.updateTaskRow(id, { upstreamTaskId: handle.upstreamTaskId, degradations: handle.degradations });
@@ -536,6 +540,9 @@ export class ProviderManager {
                                 : undefined,
                         inputVideos: Array.isArray(task.params.inputVideos)
                             ? task.params.inputVideos.filter((v): v is string => typeof v === "string")
+                            : undefined,
+                        inputAudios: Array.isArray(task.params.inputAudios)
+                            ? task.params.inputAudios.filter((v): v is string => typeof v === "string")
                             : undefined,
                         idempotencyKey: freshKey,
                     });

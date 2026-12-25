@@ -67,7 +67,7 @@ test("POST /shots/:shotId/regenerate：HTTP 路由固定参考顺序、提示词
     const prompts = new PromptLibraryService(storage);
     const storyboard = new StoryboardService(storage, assets);
     const orchestrator = new AgentOrchestratorService(storage, providers, assets, storyboard);
-    const audio = await SoundChannelService.open(storage, assets, providers);
+    const audio = await SoundChannelService.open(storage, assets, providers, storyboard);
 
     const app = express();
     mountStudio(app, { storage, providers, assets, prompts, storyboard, orchestrator, audio });

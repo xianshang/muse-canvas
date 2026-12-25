@@ -5,6 +5,36 @@ import type { GenerationTaskRecord, ProviderManager } from "../providers/manager
 import type { StudioAssetService } from "./assets.js";
 import type { StoryboardService, StoryboardShotRecord } from "./storyboard.js";
 import { buildLockedRegeneratePlan } from "./regenerate.js";
+import {
+    ContinuationBlockedError,
+    ContinuationService,
+    resolveContinuation,
+    shotOrderLabel,
+} from "./continuation.js";
+import { ShotQcService, type ShotQcRecord } from "./qc.js";
+
+export interface ChainExecutionStep {
+    shotId: string;
+    orderLabel: string;
+    title: string;
+    state: "completed" | "failed" | "blocked";
+    reason?: string;
+    taskId?: string;
+    videoAssetId?: string | null;
+    continuation: {
+        mode: "extend" | "last_frame";
+        fromShotId: string;
+        fromTitle: string;
+        source: "explicit" | "episode";
+    } | null;
+    qc?: {
+        passed: boolean;
+        attemptNo: number;
+        issues: ShotQcRecord["issues"];
+    } | null;
+    /** 上一镜音轨作为声线参考的可用性（无音轨时 available=false） */
+    audioReference?: { available: boolean; note: string } | null;
+}
 
 export interface PipelineGates {
     scriptApproved: boolean;
@@ -613,60 +643,188 @@ export class AgentOrchestratorService {
         };
     }
 
-    /** 第 4 步：批量图生视频（严格校验闸门 4：出片确认；带幂等键防重复扣费） */
-    async runBatchVideos(pipelineId: string): Promise<{ pipeline: AgentPipelineRecord; shots: StoryboardShotRecord[]; tasks: GenerationTaskRecord[] }> {
+    /**
+     * 第 4 步：批量图生视频（严格校验闸门 4：出片确认；带幂等键防重复扣费）。
+     * 续接链按依赖顺序串行执行：上一镜失败/未成功出片时下游直接标记 blocked，不调用 Provider、不消耗额度。
+     * 每条成功出片后自动执行纯本地 ffmpeg 质检并写入 SQLite 尝试/质检记录。
+     */
+    async runBatchVideos(pipelineId: string): Promise<{
+        pipeline: AgentPipelineRecord;
+        shots: StoryboardShotRecord[];
+        tasks: GenerationTaskRecord[];
+        chain: ChainExecutionStep[];
+    }> {
         const pipeline = this.getPipeline(pipelineId);
         if (!pipeline) throw new Error("PIPELINE_NOT_FOUND");
         if (!pipeline.gates.renderApproved) {
             throw new GateBlockedError("renderApproved", "未通过闸门 4「出片确认」，系统已拦截批量图生视频任务以防误耗额度。");
         }
 
+        const project = this.storyboard.getProject(pipeline.projectId);
         const shots = this.storyboard.listShots(pipeline.projectId).filter((s) => s.episode === pipeline.episodeNumber);
         const tasks: GenerationTaskRecord[] = [];
+        const chain: ChainExecutionStep[] = [];
+        const runtimeState = new Map<string, "completed" | "failed" | "blocked">();
+        const continuation = new ContinuationService(this.storage, this.assets, this.storyboard);
+        const qc = new ShotQcService(this.storage, this.assets, this.storyboard);
         let lastFrameAssetId: string | undefined;
 
         for (const shot of shots) {
-            const plan = buildLockedRegeneratePlan(shot, "video");
-            const refIds = plan.referenceAssetIds;
-            const { task } = await this.providers.submitTask(
-                {
-                    idempotencyKey: `pipe:${pipeline.id}:shot:${shot.id}:video`,
-                    projectId: pipeline.projectId,
-                    canvasProjectId: pipeline.canvasProjectId,
-                    nodeId: shot.canvasNodeId,
-                    shotId: shot.id,
-                    kind: "video",
-                    prompt: shot.prompt,
-                    params: plan.params,
-                    referenceAssetIds: refIds,
-                    resolveReferences: (ids) => this.assets.loadReferenceImages(ids),
-                    onBinaryOutput: async (items) => {
-                        const ids: string[] = [];
-                        for (const item of items) {
-                            const saved = await this.assets.saveAssetFromBuffer(item.buffer, item.mimeType, {
-                                category: "video",
-                                name: `E${shot.episode}S${shot.scene}-镜${shot.shot} 视频片段`,
-                                tags: ["分镜视频", `E${shot.episode}`, shot.camera],
-                                prompt: item.prompt,
-                                references: refIds,
-                                sourceTaskId: item.taskId,
-                                sourceNote: `分镜 ${shot.title} 出片`,
-                            });
-                            ids.push(saved.id);
-                            await this.storyboard.upsertShot(pipeline.projectId, {
-                                ...shot,
-                                videoAssetId: saved.id,
-                                status: "video_ready",
-                            });
-                        }
-                        return ids;
+            const resolved = project ? resolveContinuation(shot, shots, project.memory) : { mode: "none" as const, fromShotId: null, source: "none" as const, episodeContinuous: false };
+            const prev = resolved.fromShotId ? shots.find((s) => s.id === resolved.fromShotId) : undefined;
+            const continuationMeta =
+                prev && resolved.mode !== "none"
+                    ? {
+                          mode: resolved.mode,
+                          fromShotId: prev.id,
+                          fromTitle: prev.title,
+                          source: resolved.source === "episode" ? ("episode" as const) : ("explicit" as const),
+                      }
+                    : null;
+
+            if (continuationMeta) {
+                const upstreamState = runtimeState.get(continuationMeta.fromShotId);
+                if (upstreamState !== "completed") {
+                    runtimeState.set(shot.id, "blocked");
+                    chain.push({
+                        shotId: shot.id,
+                        orderLabel: shotOrderLabel(shot),
+                        title: shot.title,
+                        state: "blocked",
+                        reason: `上一镜「${continuationMeta.fromTitle}」未成功出片（${upstreamState ?? "未执行"}），下游续接镜头已阻断，未调用 Provider。`,
+                        videoAssetId: shot.videoAssetId,
+                        continuation: continuationMeta,
+                        qc: null,
+                    });
+                    continue;
+                }
+            }
+
+            let audioRefInfo: { available: boolean; note: string } | null = null;
+            try {
+                const { plan, continuation: contInfo } = await continuation.prepareVideoPlan(shot);
+                audioRefInfo = contInfo?.audioReference
+                    ? { available: contInfo.audioReference.available, note: contInfo.audioReference.note }
+                    : null;
+                const refIds = plan.referenceAssetIds;
+                const idemKey = continuationMeta
+                    ? `pipe:${pipeline.id}:shot:${shot.id}:video:${continuationMeta.mode}:${continuationMeta.fromShotId}`
+                    : `pipe:${pipeline.id}:shot:${shot.id}:video`;
+                const { task } = await this.providers.submitTask(
+                    {
+                        idempotencyKey: idemKey,
+                        projectId: pipeline.projectId,
+                        canvasProjectId: pipeline.canvasProjectId,
+                        nodeId: shot.canvasNodeId,
+                        shotId: shot.id,
+                        kind: "video",
+                        prompt: plan.prompt,
+                        params: plan.params,
+                        referenceAssetIds: refIds,
+                        resolveReferences: (ids) => this.assets.loadReferenceImages(ids),
+                        onBinaryOutput: async (items) => {
+                            const ids: string[] = [];
+                            for (const item of items) {
+                                const saved = await this.assets.saveAssetFromBuffer(item.buffer, item.mimeType, {
+                                    category: "video",
+                                    name: `E${shot.episode}S${shot.scene}-镜${shot.shot} 视频片段`,
+                                    tags: [
+                                        "分镜视频",
+                                        `E${shot.episode}`,
+                                        shot.camera,
+                                        ...(continuationMeta ? ["续集链", continuationMeta.mode === "extend" ? "成片续拍" : "尾帧首帧"] : []),
+                                    ],
+                                    prompt: item.prompt,
+                                    references: refIds,
+                                    sourceTaskId: item.taskId,
+                                    sourceNote: continuationMeta
+                                        ? `分镜 ${shot.title} 续接上一镜「${continuationMeta.fromTitle}」出片（${continuationMeta.mode}）`
+                                        : `分镜 ${shot.title} 出片`,
+                                    metadata: {
+                                        projectId: pipeline.projectId,
+                                        shotId: shot.id,
+                                        ...(continuationMeta
+                                            ? { continuationMode: continuationMeta.mode, continueFromShotId: continuationMeta.fromShotId }
+                                            : {}),
+                                    },
+                                });
+                                ids.push(saved.id);
+                                await this.storyboard.upsertShot(pipeline.projectId, {
+                                    ...shot,
+                                    videoAssetId: saved.id,
+                                    status: "video_ready",
+                                });
+                            }
+                            return ids;
+                        },
                     },
-                },
-                { sync: true },
-            );
-            tasks.push(task);
-            if (shot.imageAssetId) lastFrameAssetId = shot.imageAssetId;
-            if (!pipeline.taskIds.includes(task.id)) pipeline.taskIds.push(task.id);
+                    { sync: true },
+                );
+                tasks.push(task);
+                if (shot.imageAssetId) lastFrameAssetId = shot.imageAssetId;
+                if (!pipeline.taskIds.includes(task.id)) pipeline.taskIds.push(task.id);
+
+                if (task.status !== "completed") {
+                    runtimeState.set(shot.id, "failed");
+                    chain.push({
+                        shotId: shot.id,
+                        orderLabel: shotOrderLabel(shot),
+                        title: shot.title,
+                        state: "failed",
+                        reason: task.errorMessage || `视频任务未完成（状态：${task.status}）`,
+                        taskId: task.id,
+                        videoAssetId: shot.videoAssetId,
+                        continuation: continuationMeta,
+                        qc: null,
+                        audioReference: audioRefInfo,
+                    });
+                    continue;
+                }
+
+                const latestShot = this.storyboard.getShot(shot.id);
+                let qcSummary: ChainExecutionStep["qc"] = null;
+                if (latestShot?.videoAssetId) {
+                    try {
+                        const record = await qc.analyzeShot({
+                            projectId: pipeline.projectId,
+                            shotId: shot.id,
+                            videoAssetId: latestShot.videoAssetId,
+                            generationKind: "chain",
+                            taskId: task.id,
+                            promptUsed: plan.prompt,
+                        });
+                        qcSummary = { passed: record.passed, attemptNo: record.attemptNo, issues: record.issues };
+                    } catch {
+                        qcSummary = null;
+                    }
+                }
+                runtimeState.set(shot.id, "completed");
+                chain.push({
+                    shotId: shot.id,
+                    orderLabel: shotOrderLabel(shot),
+                    title: shot.title,
+                    state: "completed",
+                    taskId: task.id,
+                    videoAssetId: latestShot?.videoAssetId ?? shot.videoAssetId,
+                    continuation: continuationMeta,
+                    qc: qcSummary,
+                    audioReference: audioRefInfo,
+                });
+            } catch (error) {
+                const blocked = error instanceof ContinuationBlockedError;
+                runtimeState.set(shot.id, blocked ? "blocked" : "failed");
+                chain.push({
+                    shotId: shot.id,
+                    orderLabel: shotOrderLabel(shot),
+                    title: shot.title,
+                    state: blocked ? "blocked" : "failed",
+                    reason: error instanceof Error ? error.message : String(error),
+                    videoAssetId: shot.videoAssetId,
+                    continuation: continuationMeta,
+                    qc: null,
+                    audioReference: audioRefInfo,
+                });
+            }
         }
 
         pipeline.stage = "videos_generated";
@@ -683,6 +841,7 @@ export class AgentOrchestratorService {
             pipeline: this.getPipeline(pipeline.id)!,
             shots: this.storyboard.listShots(pipeline.projectId).filter((s) => s.episode === pipeline.episodeNumber),
             tasks,
+            chain,
         };
     }
 

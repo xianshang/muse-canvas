@@ -5,11 +5,19 @@ import type { FsStorage } from "../storage/fs-storage.js";
 import type { StudioAssetService } from "./assets.js";
 
 export interface ProjectMemory {
-    characters: Array<{ name: string; description: string; assetId?: string; locked?: boolean }>;
+    characters: Array<{ name: string; description: string; assetId?: string; locked?: boolean; voice?: string }>;
     scenes: Array<{ name: string; description: string; assetId?: string }>;
     lastEpisodeNumber: number;
     lastEpisodeEndFrameAssetId?: string;
     lastEpisodeSummary?: string;
+    /** 开启「整集连续续接」的集号列表 */
+    continuousEpisodes?: number[];
+    /** 整集连续续接默认模式：extend=上一镜成片续拍，last_frame=上一镜尾帧作本镜首帧 */
+    continuousEpisodeMode?: "extend" | "last_frame";
+    /** 带问题反馈重抽默认最大重试次数（默认 1，仅人工确认后执行） */
+    qcMaxRetries?: number;
+    /** 项目固定旁白 TTS 音色（整条分镜默认复用同一音色，保证旁白声线一致） */
+    ttsVoice?: string;
 }
 
 export interface StudioProjectRecord {
@@ -46,6 +54,10 @@ export interface StoryboardShotRecord {
     firstFrameAssetId: string | null;
     lastFrameAssetId: string | null;
     videoMode: "standard" | "extend" | "edit";
+    /** 续接上一镜：显式指定上一镜 shot id（空表示不单独指定） */
+    continueFromShotId: string | null;
+    /** 续接方式：none=不续接，extend=上一镜成片+video_mode extend 续拍，last_frame=上一镜尾帧作本镜首帧 */
+    continuationMode: "none" | "extend" | "last_frame";
     videoAssetId: string | null;
     audioAssetId: string | null;
     status: "pending" | "image_ready" | "video_ready" | "failed";
@@ -77,6 +89,8 @@ export const upsertShotSchema = z.object({
     firstFrameAssetId: z.string().nullable().optional(),
     lastFrameAssetId: z.string().nullable().optional(),
     videoMode: z.enum(["standard", "extend", "edit"]).optional(),
+    continueFromShotId: z.string().nullable().optional(),
+    continuationMode: z.enum(["none", "extend", "last_frame"]).optional(),
     videoAssetId: z.string().nullable().optional(),
     audioAssetId: z.string().nullable().optional(),
     status: z.enum(["pending", "image_ready", "video_ready", "failed"]).optional(),
@@ -104,6 +118,16 @@ export class StoryboardService {
                 lastEpisodeNumber: Number(memRaw.lastEpisodeNumber ?? 0),
                 lastEpisodeEndFrameAssetId: memRaw.lastEpisodeEndFrameAssetId,
                 lastEpisodeSummary: memRaw.lastEpisodeSummary,
+                continuousEpisodes: Array.isArray(memRaw.continuousEpisodes)
+                    ? memRaw.continuousEpisodes.map((n: unknown) => Number(n)).filter((n: number) => Number.isInteger(n) && n > 0)
+                    : [],
+                continuousEpisodeMode:
+                    memRaw.continuousEpisodeMode === "last_frame" ? "last_frame" : memRaw.continuousEpisodeMode === "extend" ? "extend" : undefined,
+                qcMaxRetries:
+                    typeof memRaw.qcMaxRetries === "number" && Number.isFinite(memRaw.qcMaxRetries)
+                        ? Math.min(5, Math.max(1, Math.round(memRaw.qcMaxRetries)))
+                        : undefined,
+                ttsVoice: typeof memRaw.ttsVoice === "string" && memRaw.ttsVoice.trim() ? memRaw.ttsVoice.trim() : undefined,
             },
             createdAt: String(row.created_at),
             updatedAt: String(row.updated_at),
@@ -132,6 +156,8 @@ export class StoryboardService {
             firstFrameAssetId: row.first_frame_asset_id ? String(row.first_frame_asset_id) : null,
             lastFrameAssetId: row.last_frame_asset_id ? String(row.last_frame_asset_id) : null,
             videoMode: (String(row.video_mode || "standard") as StoryboardShotRecord["videoMode"]),
+            continueFromShotId: row.continue_from_shot_id ? String(row.continue_from_shot_id) : null,
+            continuationMode: (String(row.continuation_mode || "none") as StoryboardShotRecord["continuationMode"]),
             videoAssetId: row.video_asset_id ? String(row.video_asset_id) : null,
             audioAssetId: row.audio_asset_id ? String(row.audio_asset_id) : null,
             status: String(row.status || "pending") as StoryboardShotRecord["status"],
@@ -256,6 +282,22 @@ export class StoryboardService {
 
         const id = existing?.id ?? parsed.id ?? `shot_${randomUUID().slice(0, 10)}`;
         const canvasNodeId = existing?.canvasNodeId ?? `node_${id}`;
+        const continuationMode = parsed.continuationMode ?? existing?.continuationMode ?? "none";
+        const continueFromShotId =
+            parsed.continueFromShotId !== undefined ? parsed.continueFromShotId || null : existing?.continueFromShotId ?? null;
+        if (continueFromShotId) {
+            if (continueFromShotId === id) throw new Error("CONTINUATION_SELF_REFERENCE");
+            const target = this.getShot(continueFromShotId);
+            if (!target || target.projectId !== project.id) throw new Error("CONTINUATION_SHOT_NOT_FOUND");
+            // 防环：沿上一镜链向上追溯，不能回到当前镜
+            let cursor: StoryboardShotRecord | null = target;
+            const visited = new Set<string>([id]);
+            for (let i = 0; i < 64 && cursor; i += 1) {
+                if (visited.has(cursor.id)) throw new Error("CONTINUATION_CYCLE");
+                visited.add(cursor.id);
+                cursor = cursor.continueFromShotId ? this.getShot(cursor.continueFromShotId) : null;
+            }
+        }
         const status =
             parsed.status ??
             (parsed.videoAssetId ? "video_ready" : parsed.imageAssetId ? "image_ready" : existing?.status ?? "pending");
@@ -267,7 +309,8 @@ export class StoryboardService {
                      SET episode = ?, scene = ?, shot = ?, title = ?, prompt = ?, dialogue = ?,
                          camera = ?, duration_sec = ?, aspect_ratio = ?, character_asset_ids_json = ?,
                          scene_asset_id = ?, reference_tags_json = ?, image_asset_id = ?,
-                         first_frame_asset_id = ?, last_frame_asset_id = ?, video_mode = ?, video_asset_id = ?,
+                         first_frame_asset_id = ?, last_frame_asset_id = ?, video_mode = ?,
+                         continue_from_shot_id = ?, continuation_mode = ?, video_asset_id = ?,
                          audio_asset_id = ?, status = ?, sort_order = ?, updated_at = ?
                      WHERE id = ?`,
                 )
@@ -288,6 +331,8 @@ export class StoryboardService {
                     parsed.firstFrameAssetId !== undefined ? parsed.firstFrameAssetId : existing.firstFrameAssetId,
                     parsed.lastFrameAssetId !== undefined ? parsed.lastFrameAssetId : existing.lastFrameAssetId,
                     parsed.videoMode ?? existing.videoMode ?? "standard",
+                    continueFromShotId,
+                    continuationMode,
                     parsed.videoAssetId !== undefined ? parsed.videoAssetId : existing.videoAssetId,
                     parsed.audioAssetId !== undefined ? parsed.audioAssetId : existing.audioAssetId,
                     status,
@@ -307,8 +352,9 @@ export class StoryboardService {
                         title, prompt, dialogue, camera, duration_sec, aspect_ratio,
                         character_asset_ids_json, scene_asset_id, reference_tags_json,
                         image_asset_id, first_frame_asset_id, last_frame_asset_id, video_mode,
+                        continue_from_shot_id, continuation_mode,
                         video_asset_id, audio_asset_id, status, sort_order, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 )
                 .run(
                     id,
@@ -331,6 +377,8 @@ export class StoryboardService {
                     parsed.firstFrameAssetId ?? null,
                     parsed.lastFrameAssetId ?? null,
                     parsed.videoMode ?? "standard",
+                    continueFromShotId,
+                    continuationMode,
                     parsed.videoAssetId ?? null,
                     parsed.audioAssetId ?? null,
                     status,
@@ -458,6 +506,8 @@ export class StoryboardService {
                         camera: shot.camera,
                         dialogue: shot.dialogue,
                         referenceTags: shot.referenceTags,
+                        continueFromShotId: shot.continueFromShotId,
+                        continuationMode: shot.continuationMode,
                     },
                 },
             });
@@ -482,6 +532,17 @@ export class StoryboardService {
                     fromNodeId: shots[index - 1].canvasNodeId,
                     toNodeId: shot.canvasNodeId,
                 });
+            }
+            // 显式续接关联连线（续接上一镜）
+            if (shot.continueFromShotId && shot.continuationMode !== "none") {
+                const fromShot = shots.find((s) => s.id === shot.continueFromShotId);
+                if (fromShot) {
+                    projectedEdges.push({
+                        id: `edge_sb_cont_${fromShot.id}_${shot.id}`,
+                        fromNodeId: fromShot.canvasNodeId,
+                        toNodeId: shot.canvasNodeId,
+                    });
+                }
             }
         });
 

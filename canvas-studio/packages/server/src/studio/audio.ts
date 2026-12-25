@@ -52,6 +52,7 @@ export const registerAudioTrackSchema = z.object({
     sceneTag: z.string().trim().max(60).default("通用"),
     licenseStatus: z.enum(LICENSE_STATUSES).default("royalty_free"),
     sourceAttribution: z.string().trim().max(200).default("本地自有/免版税"),
+    metadata: z.record(z.string(), z.unknown()).default({}),
 });
 
 export const audioMixRequestSchema = z.object({
@@ -107,11 +108,49 @@ export const audioMixRequestSchema = z.object({
 export const ttsRequestSchema = z.object({
     text: z.string().trim().min(1).max(1000),
     title: z.string().trim().max(120).optional(),
-    voice: z.string().trim().default("alloy"),
+    voice: z.string().trim().optional(),
     speed: z.number().min(0.5).max(2).default(1),
     shotId: z.string().trim().optional(),
     projectId: z.string().trim().optional(),
 });
+
+export type TtsVoiceSource = "explicit" | "character" | "project" | "default";
+
+/** 解析 TTS 音色：显式指定 > 台词角色固定音色 > 项目固定旁白音色 > 默认 alloy */
+export function resolveTtsVoice(opts: {
+    voice?: string;
+    dialogue?: string;
+    shot?: { dialogue?: string } | null;
+    project?: { memory: { characters: Array<{ name: string; voice?: string }>; ttsVoice?: string } } | null;
+}): { voice: string; source: TtsVoiceSource; characterName?: string } {
+    const explicit = opts.voice?.trim();
+    if (explicit) return { voice: explicit, source: "explicit" };
+    const project = opts.project;
+    if (project) {
+        const dialogue = (opts.dialogue ?? opts.shot?.dialogue ?? "").trim();
+        const match = /^([^：:\s]{1,16})[：:]/.exec(dialogue);
+        if (match) {
+            const character = project.memory.characters.find((c) => c.name === match[1] && c.voice && c.voice.trim());
+            if (character?.voice) {
+                return { voice: character.voice.trim(), source: "character", characterName: character.name };
+            }
+        }
+        if (project.memory.ttsVoice && project.memory.ttsVoice.trim()) {
+            return { voice: project.memory.ttsVoice.trim(), source: "project" };
+        }
+    }
+    return { voice: "alloy", source: "default" };
+}
+
+/** 从台词中提取用于 TTS 的纯文本（去掉已知角色名/旁白前缀与包裹引号） */
+export function extractNarrationText(rawDialogue: string, characterNames: string[] = []): string {
+    let text = rawDialogue.trim();
+    const match = /^([^：:\s]{1,16})[：:]\s*(.*)$/.exec(text);
+    if (match && (match[1] === "旁白" || characterNames.includes(match[1]))) {
+        text = match[2].trim();
+    }
+    return text.replace(/^[「“"']+/, "").replace(/[」”"']+$/, "").trim();
+}
 
 function runFfmpeg(args: string[]): Promise<string> {
     return new Promise((resolve, reject) => {
@@ -298,7 +337,7 @@ export class SoundChannelService {
                 `INSERT INTO audio_tracks (
                     id, project_id, title, asset_id, kind, mood, scene_tag,
                     license_status, source_attribution, duration_sec, metadata_json, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?)`,
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .run(
                 id,
@@ -311,6 +350,7 @@ export class SoundChannelService {
                 parsed.licenseStatus,
                 parsed.sourceAttribution,
                 durationSec,
+                JSON.stringify(parsed.metadata ?? {}),
                 now,
                 now,
             );
@@ -529,12 +569,27 @@ export class SoundChannelService {
     }
 
     /** 可替换 TTS 配音 Provider -> 写入资产库 & 音源频道，并可绑定分镜 */
-    async generateTts(raw: z.input<typeof ttsRequestSchema>): Promise<{ track: AudioTrackRecord; model: string }> {
+    async generateTts(
+        raw: z.input<typeof ttsRequestSchema>,
+    ): Promise<{ track: AudioTrackRecord; model: string; voice: string; voiceSource: TtsVoiceSource }> {
         const parsed = ttsRequestSchema.parse(raw);
         const adapter = this.providers.getTtsAdapter();
+        const shot = parsed.shotId ? this.storyboard.getShot(parsed.shotId) : null;
+        const projectId = parsed.projectId || shot?.projectId;
+        const project = projectId ? this.storyboard.getProject(projectId) : null;
+        const resolvedVoice = resolveTtsVoice({ voice: parsed.voice, shot, project });
+        const voice = resolvedVoice.voice;
+        const voiceSourceLabel =
+            resolvedVoice.source === "explicit"
+                ? "手动指定"
+                : resolvedVoice.source === "character"
+                  ? `角色固定音色（${resolvedVoice.characterName}）`
+                  : resolvedVoice.source === "project"
+                    ? "项目固定旁白音色"
+                    : "默认音色";
         const res = await adapter.generateSpeech({
             text: parsed.text,
-            voice: parsed.voice,
+            voice,
             speed: parsed.speed,
             format: "wav",
             idempotencyKey: `tts_${randomUUID()}`,
@@ -543,20 +598,41 @@ export class SoundChannelService {
         const asset = await this.assets.saveAssetFromBuffer(res.buffer, res.mimeType, {
             category: "voice",
             name: title,
-            tags: ["TTS配音", parsed.voice],
+            tags: [
+                "TTS配音",
+                voice,
+                ...(resolvedVoice.source === "project" ? ["项目固定音色"] : []),
+                ...(resolvedVoice.source === "character" && resolvedVoice.characterName
+                    ? [`角色音色:${resolvedVoice.characterName}`]
+                    : []),
+            ],
             prompt: parsed.text,
             licenseStatus: "self_owned",
-            sourceNote: `TTS Provider (${adapter.name} / ${res.model})`,
+            sourceNote: `TTS Provider (${adapter.name} / ${res.model}) · 音色 ${voice}（${voiceSourceLabel}）`,
+            metadata: {
+                ttsVoice: voice,
+                voiceSource: resolvedVoice.source,
+                characterName: resolvedVoice.characterName ?? null,
+                shotId: parsed.shotId ?? null,
+                projectId: projectId ?? null,
+            },
         });
         const track = await this.registerTrack({
             title,
             assetId: asset.id,
-            projectId: parsed.projectId,
+            projectId: projectId,
             kind: "voice",
             mood: "配音",
             sceneTag: parsed.shotId ? `绑定分镜:${parsed.shotId}` : "配音对白",
             licenseStatus: "self_owned",
-            sourceAttribution: `${adapter.name} · ${res.model}`,
+            sourceAttribution: `${adapter.name} · ${res.model} · 音色 ${voice}（${voiceSourceLabel}）`,
+            metadata: {
+                ttsVoice: voice,
+                voiceSource: resolvedVoice.source,
+                characterName: resolvedVoice.characterName ?? null,
+                shotId: parsed.shotId ?? null,
+                projectId: projectId ?? null,
+            },
         });
 
         if (parsed.shotId) {
@@ -565,7 +641,34 @@ export class SoundChannelService {
                 await this.storyboard.upsertShot(shot.projectId, { ...shot, audioAssetId: asset.id });
             }
         }
-        return { track, model: res.model };
+        return { track, model: res.model, voice, voiceSource: resolvedVoice.source };
+    }
+
+    /** 为分镜台词/旁白生成配音：默认复用项目/角色固定音色，保证整条分镜旁白声线一致 */
+    async generateShotNarration(
+        projectId: string,
+        shotId: string,
+        opts?: { voice?: string; speed?: number },
+    ): Promise<{ track: AudioTrackRecord; model: string; voice: string; voiceSource: TtsVoiceSource; text: string }> {
+        const shot = this.storyboard.getShot(shotId);
+        if (!shot || shot.projectId !== projectId) throw new Error("SHOT_NOT_FOUND");
+        const raw = shot.dialogue?.trim();
+        if (!raw) throw new Error("SHOT_DIALOGUE_EMPTY");
+        const project = this.storyboard.getProject(projectId);
+        const text = extractNarrationText(
+            raw,
+            (project?.memory.characters ?? []).map((c) => c.name),
+        );
+        if (!text) throw new Error("SHOT_DIALOGUE_EMPTY");
+        const res = await this.generateTts({
+            text,
+            title: `E${shot.episode}S${shot.scene}-镜${shot.shot} 旁白 · ${shot.title}`,
+            voice: opts?.voice,
+            speed: opts?.speed ?? 1,
+            shotId: shot.id,
+            projectId,
+        });
+        return { ...res, text };
     }
 
     /** 可替换 ASR 字幕识别 Provider -> 返回带时间戳字幕列表，可直接用于合片台 ASS 烧录 */

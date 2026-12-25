@@ -16,7 +16,10 @@ import {
 } from "../studio/assets.js";
 import type { PromptLibraryService } from "../studio/prompts.js";
 import type { StoryboardService } from "../studio/storyboard.js";
-import { buildLockedRegeneratePlan, type ShotVideoMode } from "../studio/regenerate.js";
+import { buildLockedRegeneratePlan, type ContinuationInfo, type LockedRegeneratePlan, type ShotVideoMode } from "../studio/regenerate.js";
+import { ContinuationBlockedError, ContinuationService } from "../studio/continuation.js";
+import { ShotQcError, ShotQcService } from "../studio/qc.js";
+import { buildFeedbackRerollPrompt } from "../video/video-qc.js";
 import { mapPromptToShot } from "../studio/prompt-apply.js";
 import { GateBlockedError, type AgentOrchestratorService } from "../studio/orchestrator.js";
 import type { SoundChannelService } from "../studio/audio.js";
@@ -54,6 +57,21 @@ function handleStudioError(res: Response, error: unknown) {
             error: { code: "GATE_BLOCKED", gate: error.gate, message: error.message },
         });
     }
+    if (error instanceof ContinuationBlockedError) {
+        return void res.status(409).json({
+            ok: false,
+            error: { code: error.code, message: error.message },
+        });
+    }
+    if (error instanceof ShotQcError) {
+        const conflict = ["VIDEO_NOT_READY", "VIDEO_ASSET_MISSING", "QC_REQUIRED", "QC_PASSED", "QC_RETRY_LIMIT", "CONFIRM_REQUIRED"].includes(
+            error.code,
+        );
+        return void res.status(conflict ? 409 : 500).json({
+            ok: false,
+            error: { code: error.code, message: error.message },
+        });
+    }
     if (error instanceof IntakeSecurityError) {
         return void res.status(400).json({
             ok: false,
@@ -65,6 +83,9 @@ function handleStudioError(res: Response, error: unknown) {
             ok: false,
             error: { code: `PROVIDER_${error.category.toUpperCase()}`, category: error.category, message: error.message },
         });
+    }
+    if (error instanceof Error && error.message === "SHOT_DIALOGUE_EMPTY") {
+        return void res.status(400).json({ ok: false, error: { code: "SHOT_DIALOGUE_EMPTY", message: "该分镜没有台词或旁白文本" } });
     }
     const msg = error instanceof Error ? error.message : String(error);
     if (msg.endsWith("_NOT_FOUND") || msg.includes("NOT_FOUND:")) {
@@ -99,6 +120,8 @@ export function mountStudio(app: Express, services: StudioServices) {
     const jsonParser = express.json({ limit: "60mb" });
     const { storage, providers, assets, prompts, storyboard, orchestrator, audio } = services;
     const intake = new StudioIntakeService(storage, assets, storyboard, orchestrator, audio);
+    const continuation = new ContinuationService(storage, assets, storyboard);
+    const qc = new ShotQcService(storage, assets, storyboard);
 
     const readStreamLimited = async (req: express.Request, maxBytes: number): Promise<Buffer> => {
         const chunks: Buffer[] = [];
@@ -206,7 +229,7 @@ export function mountStudio(app: Express, services: StudioServices) {
     });
 
     // ─── 三栏创作工作台聚合查询 + 单镜重试 + 资产一键复用 ───────────────────────
-    app.get("/api/studio/projects/:projectId/workspace", (req, res) => {
+    app.get("/api/studio/projects/:projectId/workspace", async (req, res) => {
         try {
             const project = storyboard.getProject(req.params.projectId);
             if (!project) {
@@ -269,6 +292,8 @@ export function mountStudio(app: Express, services: StudioServices) {
                 assets: allAssets,
                 audioTracks: audio.listTracks(),
                 exports: exportsList,
+                qcRecords: qc.listProjectRecords(project.id),
+                videoChain: await continuation.buildChainStatus(project.id),
             });
         } catch (error) {
             handleStudioError(res, error);
@@ -289,8 +314,17 @@ export function mountStudio(app: Express, services: StudioServices) {
                     videoMode: z.enum(["standard", "extend", "edit"]).optional(),
                 })
                 .parse(req.body ?? {});
-            // 固定参考重抽：锁定角色/场景（+ 视频首帧/可选尾帧），保持原提示词、画幅、时长与参考顺序
-            const plan = buildLockedRegeneratePlan(shot, kind, videoMode as ShotVideoMode | undefined);
+            // 固定参考重抽：锁定角色/场景（+ 视频首帧/可选尾帧），保持原提示词、画幅、时长与参考顺序；
+            // 视频路径若配置了续接上一镜，则改用续集链计划（上一镜成片 extend 或上一镜尾帧作首帧 + 连续性约束）
+            let plan: LockedRegeneratePlan;
+            let contInfo: ContinuationInfo | null = null;
+            if (kind === "video") {
+                const prepared = await continuation.prepareVideoPlan(shot, videoMode as ShotVideoMode | undefined);
+                plan = prepared.plan;
+                contInfo = prepared.continuation;
+            } else {
+                plan = buildLockedRegeneratePlan(shot, kind, videoMode as ShotVideoMode | undefined);
+            }
             const refIds = plan.referenceAssetIds;
 
             const { task } = await providers.submitTask(
@@ -311,12 +345,31 @@ export function mountStudio(app: Express, services: StudioServices) {
                             const saved = await assets.saveAssetFromBuffer(item.buffer, item.mimeType, {
                                 category: kind === "video" ? "video" : "image",
                                 name: `E${shot.episode}S${shot.scene}-镜${shot.shot} ${kind === "video" ? "视频重抽" : "分镜重绘"}`,
-                                tags: [`项目:${project.id}`, kind === "video" ? "分镜视频" : "分镜图", "单镜重试", "固定参考重抽"],
+                                tags: [
+                                    `项目:${project.id}`,
+                                    kind === "video" ? "分镜视频" : "分镜图",
+                                    "单镜重试",
+                                    "固定参考重抽",
+                                    ...(contInfo ? ["续集链", contInfo.mode === "extend" ? "成片续拍" : "尾帧首帧"] : []),
+                                ],
                                 prompt: item.prompt,
                                 references: refIds,
                                 sourceTaskId: item.taskId,
-                                sourceNote: `分镜 ${shot.title} 固定角色/场景/首帧参考重抽（保持原提示词/画幅/时长/参考顺序，不承诺 seed 确定性）`,
-                                metadata: { projectId: project.id, shotId: shot.id },
+                                sourceNote: contInfo
+                                    ? `分镜 ${shot.title} 续接上一镜「${contInfo.fromShotTitle}」重抽（${contInfo.mode}）+ 连续性约束`
+                                    : `分镜 ${shot.title} 固定角色/场景/首帧参考重抽（保持原提示词/画幅/时长/参考顺序，不承诺 seed 确定性）`,
+                                metadata: {
+                                    projectId: project.id,
+                                    shotId: shot.id,
+                                    ...(contInfo
+                                        ? {
+                                              continuationMode: contInfo.mode,
+                                              continueFromShotId: contInfo.fromShotId,
+                                              continueFromVideoAssetId: contInfo.fromVideoAssetId,
+                                          }
+                                        : {}),
+                                },
+                                ...(kind === "video" && shot.videoAssetId ? { parentAssetId: shot.videoAssetId } : {}),
                             });
                             ids.push(saved.id);
                             await storyboard.upsertShot(project.id, {
@@ -331,8 +384,29 @@ export function mountStudio(app: Express, services: StudioServices) {
                 },
                 { sync: true },
             );
+            let qcRecord = null;
+            if (kind === "video" && task.status === "completed") {
+                try {
+                    qcRecord = await qc.analyzeShot({
+                        projectId: project.id,
+                        shotId: shot.id,
+                        generationKind: "regenerate",
+                        taskId: task.id,
+                        promptUsed: plan.prompt,
+                    });
+                } catch {
+                    qcRecord = null;
+                }
+            }
             await storyboard.syncToCanvas(project.id);
-            res.json({ ok: true, shot: storyboard.getShot(shot.id), task, lockedReferences: plan.lockedReferences });
+            res.json({
+                ok: true,
+                shot: storyboard.getShot(shot.id),
+                task,
+                lockedReferences: plan.lockedReferences,
+                qc: qcRecord,
+                continuation: contInfo,
+            });
         } catch (error) {
             handleStudioError(res, error);
         }
@@ -595,8 +669,304 @@ export function mountStudio(app: Express, services: StudioServices) {
 
     app.patch("/api/studio/projects/:projectId/shots/:shotId", jsonParser, async (req, res) => {
         try {
-            const shot = await storyboard.upsertShot(req.params.projectId, { ...req.body, id: req.params.shotId });
+            const existing = storyboard.getShot(req.params.shotId);
+            if (!existing || existing.projectId !== req.params.projectId) {
+                return void res.status(404).json({ ok: false, error: { code: "SHOT_NOT_FOUND", message: "分镜不存在" } });
+            }
+            // 合并已有字段，避免部分 PATCH 时被 schema 默认值覆盖（例如续接配置、提示词、参考绑定）
+            const shot = await storyboard.upsertShot(req.params.projectId, { ...existing, ...req.body, id: req.params.shotId });
             res.json({ ok: true, shot });
+        } catch (error) {
+            handleStudioError(res, error);
+        }
+    });
+
+    // ─── 续集链：整集连续续接配置、链条状态、镜头级质检与带反馈重抽 ──────────────────
+    app.patch("/api/studio/projects/:projectId/continuation", jsonParser, async (req, res) => {
+        try {
+            const project = storyboard.getProject(req.params.projectId);
+            if (!project) return void res.status(404).json({ ok: false, error: { code: "PROJECT_NOT_FOUND", message: "项目不存在" } });
+            const body = z
+                .object({
+                    episode: z.number().int().min(1).max(99),
+                    enabled: z.boolean(),
+                    mode: z.enum(["extend", "last_frame"]).optional(),
+                })
+                .parse(req.body ?? {});
+            const current = new Set<number>(project.memory.continuousEpisodes ?? []);
+            if (body.enabled) current.add(body.episode);
+            else current.delete(body.episode);
+            const updated = storyboard.updateProjectMemory(project.id, {
+                continuousEpisodes: [...current].sort((a, b) => a - b),
+                ...(body.mode ? { continuousEpisodeMode: body.mode } : {}),
+            });
+            res.json({ ok: true, project: updated });
+        } catch (error) {
+            handleStudioError(res, error);
+        }
+    });
+
+    app.get("/api/studio/projects/:projectId/video-chain", async (req, res) => {
+        try {
+            const project = storyboard.getProject(req.params.projectId);
+            if (!project) return void res.status(404).json({ ok: false, error: { code: "PROJECT_NOT_FOUND", message: "项目不存在" } });
+            const ep = typeof req.query.episode === "string" && req.query.episode.trim() ? Number(req.query.episode) : undefined;
+            const chain = await continuation.buildChainStatus(project.id, Number.isFinite(ep) ? ep : undefined);
+            res.json({ ok: true, chain, continuousEpisodes: project.memory.continuousEpisodes ?? [], mode: project.memory.continuousEpisodeMode ?? "extend" });
+        } catch (error) {
+            handleStudioError(res, error);
+        }
+    });
+
+    // ─── 旁白/台词固定 TTS 音色：项目级旁白音色 + 角色固定音色 ────────────────────
+    app.patch("/api/studio/projects/:projectId/voice", jsonParser, async (req, res) => {
+        try {
+            const project = storyboard.getProject(req.params.projectId);
+            if (!project) return void res.status(404).json({ ok: false, error: { code: "PROJECT_NOT_FOUND", message: "项目不存在" } });
+            const body = z
+                .object({
+                    ttsVoice: z.string().trim().max(80).nullable().optional(),
+                    qcMaxRetries: z.number().int().min(1).max(5).optional(),
+                    characters: z
+                        .array(
+                            z.object({
+                                name: z.string().trim().min(1),
+                                voice: z.string().trim().max(80).nullable().optional(),
+                            }),
+                        )
+                        .optional(),
+                })
+                .parse(req.body ?? {});
+            const patch: Record<string, unknown> = {};
+            if (body.ttsVoice !== undefined) {
+                patch.ttsVoice = body.ttsVoice && body.ttsVoice.trim() ? body.ttsVoice.trim() : undefined;
+            }
+            if (body.qcMaxRetries !== undefined) {
+                patch.qcMaxRetries = body.qcMaxRetries;
+            }
+            if (body.characters && body.characters.length > 0) {
+                const characters = project.memory.characters.map((c) => {
+                    const hit = body.characters!.find((x) => x.name === c.name);
+                    if (!hit || hit.voice === undefined) return c;
+                    const next = { ...c };
+                    if (hit.voice && hit.voice.trim()) next.voice = hit.voice.trim();
+                    else delete next.voice;
+                    return next;
+                });
+                for (const hit of body.characters) {
+                    if (characters.some((c) => c.name === hit.name)) continue;
+                    if (hit.voice && hit.voice.trim()) {
+                        characters.push({ name: hit.name, description: "", voice: hit.voice.trim() });
+                    }
+                }
+                patch.characters = characters;
+            }
+            const updated = storyboard.updateProjectMemory(project.id, patch);
+            res.json({ ok: true, project: updated });
+        } catch (error) {
+            handleStudioError(res, error);
+        }
+    });
+
+    app.post("/api/studio/projects/:projectId/shots/:shotId/narration", jsonParser, async (req, res) => {
+        try {
+            const project = storyboard.getProject(req.params.projectId);
+            if (!project) return void res.status(404).json({ ok: false, error: { code: "PROJECT_NOT_FOUND", message: "项目不存在" } });
+            const shot = storyboard.getShot(req.params.shotId);
+            if (!shot || shot.projectId !== project.id) {
+                return void res.status(404).json({ ok: false, error: { code: "SHOT_NOT_FOUND", message: "分镜不存在" } });
+            }
+            const body = z
+                .object({
+                    voice: z.string().trim().max(80).optional(),
+                    speed: z.number().min(0.5).max(2).optional(),
+                })
+                .parse(req.body ?? {});
+            const result = await audio.generateShotNarration(project.id, shot.id, body);
+            await storyboard.syncToCanvas(project.id);
+            res.status(201).json({ ok: true, ...result, shot: storyboard.getShot(shot.id) });
+        } catch (error) {
+            handleStudioError(res, error);
+        }
+    });
+
+    app.get("/api/studio/projects/:projectId/shots/:shotId/qc", (req, res) => {
+        try {
+            const project = storyboard.getProject(req.params.projectId);
+            if (!project) return void res.status(404).json({ ok: false, error: { code: "PROJECT_NOT_FOUND", message: "项目不存在" } });
+            const shot = storyboard.getShot(req.params.shotId);
+            if (!shot || shot.projectId !== project.id) {
+                return void res.status(404).json({ ok: false, error: { code: "SHOT_NOT_FOUND", message: "分镜不存在" } });
+            }
+            const records = qc.listRecords(shot.id);
+            res.json({
+                ok: true,
+                records,
+                latest: records[0] ?? null,
+                feedbackRerolls: qc.countFeedbackRerollsSinceLastBase(shot.id),
+                maxRetries: project.memory.qcMaxRetries ?? 1,
+            });
+        } catch (error) {
+            handleStudioError(res, error);
+        }
+    });
+
+    app.post("/api/studio/projects/:projectId/shots/:shotId/qc", async (req, res) => {
+        try {
+            const project = storyboard.getProject(req.params.projectId);
+            if (!project) return void res.status(404).json({ ok: false, error: { code: "PROJECT_NOT_FOUND", message: "项目不存在" } });
+            const shot = storyboard.getShot(req.params.shotId);
+            if (!shot || shot.projectId !== project.id) {
+                return void res.status(404).json({ ok: false, error: { code: "SHOT_NOT_FOUND", message: "分镜不存在" } });
+            }
+            const record = await qc.analyzeShot({ projectId: project.id, shotId: shot.id, generationKind: "manual_qc" });
+            res.json({
+                ok: true,
+                record,
+                latest: record,
+                records: qc.listRecords(shot.id),
+                feedbackRerolls: qc.countFeedbackRerollsSinceLastBase(shot.id),
+                maxRetries: project.memory.qcMaxRetries ?? 1,
+            });
+        } catch (error) {
+            handleStudioError(res, error);
+        }
+    });
+
+    app.post("/api/studio/projects/:projectId/shots/:shotId/qc-reroll", jsonParser, async (req, res) => {
+        try {
+            const project = storyboard.getProject(req.params.projectId);
+            if (!project) return void res.status(404).json({ ok: false, error: { code: "PROJECT_NOT_FOUND", message: "项目不存在" } });
+            const shot = storyboard.getShot(req.params.shotId);
+            if (!shot || shot.projectId !== project.id) {
+                return void res.status(404).json({ ok: false, error: { code: "SHOT_NOT_FOUND", message: "分镜不存在" } });
+            }
+            const body = z
+                .object({
+                    confirm: z.boolean().optional(),
+                    maxRetries: z.number().int().min(1).max(5).optional(),
+                    feedback: z.string().max(2000).optional(),
+                })
+                .parse(req.body ?? {});
+            if (body.confirm !== true) {
+                return void res.status(409).json({
+                    ok: false,
+                    error: { code: "CONFIRM_REQUIRED", message: "带反馈重抽会调用上游模型并消耗额度，必须由人工显式确认（confirm: true）后才执行。" },
+                });
+            }
+            const latest = qc.getLatest(shot.id);
+            if (!latest) {
+                return void res.status(409).json({
+                    ok: false,
+                    error: { code: "QC_REQUIRED", message: "该镜头还没有质检记录，请先点击「质检」完成本地 ffmpeg 检测。" },
+                });
+            }
+            if (latest.passed) {
+                return void res.status(409).json({
+                    ok: false,
+                    error: { code: "QC_PASSED", message: "最近一次质检已通过全部指标，无需带反馈重抽。" },
+                });
+            }
+            const maxRetries = body.maxRetries ?? project.memory.qcMaxRetries ?? 1;
+            const used = qc.countFeedbackRerollsSinceLastBase(shot.id);
+            if (used >= maxRetries) {
+                return void res.status(409).json({
+                    ok: false,
+                    error: {
+                        code: "QC_RETRY_LIMIT",
+                        message: `带反馈重抽已达上限（最多 ${maxRetries} 次，已使用 ${used} 次）。系统不会自动继续扣额度；如需再次尝试，请重新生成镜头或调高重试上限。`,
+                    },
+                });
+            }
+            const { plan, continuation: contInfo } = await continuation.prepareVideoPlan(shot);
+            const feedbackPrompt = buildFeedbackRerollPrompt(plan.prompt, latest.issues, body.feedback);
+            const refIds = plan.referenceAssetIds;
+            const previousVideoAssetId = shot.videoAssetId;
+            const { task } = await providers.submitTask(
+                {
+                    idempotencyKey: `qcreroll:${project.id}:${shot.id}:${Date.now()}`,
+                    projectId: project.id,
+                    canvasProjectId: project.canvasProjectId,
+                    nodeId: shot.canvasNodeId,
+                    shotId: shot.id,
+                    kind: "video",
+                    prompt: feedbackPrompt,
+                    params: plan.params,
+                    referenceAssetIds: refIds,
+                    resolveReferences: (ids) => assets.loadReferenceImages(ids),
+                    onBinaryOutput: async (items) => {
+                        const ids: string[] = [];
+                        for (const item of items) {
+                            const saved = await assets.saveAssetFromBuffer(item.buffer, item.mimeType, {
+                                category: "video",
+                                name: `E${shot.episode}S${shot.scene}-镜${shot.shot} 视频带反馈重抽`,
+                                tags: [
+                                    `项目:${project.id}`,
+                                    "分镜视频",
+                                    "带反馈重抽",
+                                    "质检重抽",
+                                    ...(contInfo ? ["续集链", contInfo.mode === "extend" ? "成片续拍" : "尾帧首帧"] : []),
+                                ],
+                                prompt: item.prompt,
+                                references: refIds,
+                                sourceTaskId: item.taskId,
+                                sourceNote: `分镜 ${shot.title} 带质检问题反馈重抽（问题：${latest.issues.map((i) => i.label).join("；") || "未通过"}）；保留旧版本资产不覆盖`,
+                                metadata: {
+                                    projectId: project.id,
+                                    shotId: shot.id,
+                                    generationKind: "feedback_reroll",
+                                    qcFromRecordId: latest.id,
+                                    qcIssues: latest.issues.map((i) => i.code),
+                                    ...(contInfo
+                                        ? {
+                                              continuationMode: contInfo.mode,
+                                              continueFromShotId: contInfo.fromShotId,
+                                              continueFromVideoAssetId: contInfo.fromVideoAssetId,
+                                          }
+                                        : {}),
+                                },
+                                ...(previousVideoAssetId ? { parentAssetId: previousVideoAssetId } : {}),
+                            });
+                            ids.push(saved.id);
+                            await storyboard.upsertShot(project.id, {
+                                ...shot,
+                                videoAssetId: saved.id,
+                                status: "video_ready",
+                            });
+                        }
+                        return ids;
+                    },
+                },
+                { sync: true },
+            );
+            let qcRecord = null;
+            if (task.status === "completed") {
+                try {
+                    qcRecord = await qc.analyzeShot({
+                        projectId: project.id,
+                        shotId: shot.id,
+                        generationKind: "feedback_reroll",
+                        taskId: task.id,
+                        promptUsed: feedbackPrompt,
+                        feedback: body.feedback ?? "",
+                    });
+                } catch {
+                    qcRecord = null;
+                }
+            }
+            await storyboard.syncToCanvas(project.id);
+            res.json({
+                ok: true,
+                shot: storyboard.getShot(shot.id),
+                task,
+                qc: qcRecord,
+                qcBefore: latest,
+                feedbackPrompt,
+                lockedReferences: plan.lockedReferences,
+                continuation: contInfo,
+                feedbackRerolls: qc.countFeedbackRerollsSinceLastBase(shot.id),
+                maxRetries,
+            });
         } catch (error) {
             handleStudioError(res, error);
         }

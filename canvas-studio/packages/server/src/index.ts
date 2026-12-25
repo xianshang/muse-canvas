@@ -34,7 +34,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
     const prompts = new PromptLibraryService(storage);
     const storyboard = new StoryboardService(storage, assets);
     const orchestrator = new AgentOrchestratorService(storage, providers, assets, storyboard);
-    const audio = await SoundChannelService.open(storage, assets, providers);
+    const audio = await SoundChannelService.open(storage, assets, providers, storyboard);
     const video = await VideoStudioService.open(storage, assets);
     const studio: StudioServices = { storage, providers, assets, prompts, storyboard, orchestrator, audio };
 
