@@ -8,7 +8,12 @@ set MUSE_PY_PORT=18765
 set GATEWAY_PORT=18610
 set DATA_DIR=%CD%\data
 set PY_DATA_DIR=%DATA_DIR%\muse-py
-set MUSE2API_GATEWAY_KEY=m2a_musecanvas_local_gateway_2026
+rem 本地网关共享密钥：优先读被忽略的 gateway-engine\.env.local，避免明文进仓库
+set "MUSE2API_GATEWAY_KEY="
+if exist "%CD%\gateway-engine\.env.local" (
+  for /f "usebackq tokens=1,* delims==" %%A in ("%CD%\gateway-engine\.env.local") do if "%%A"=="MUSE2API_GATEWAY_KEY" set "MUSE2API_GATEWAY_KEY=%%B"
+)
+if not defined MUSE2API_GATEWAY_KEY set "MUSE2API_GATEWAY_KEY=m2a_local_gateway_change_me"
 
 where node >nul 2>nul || (echo [ERROR] Node.js not found, install Node 22+ first & pause & exit /b 1)
 where pnpm >nul 2>nul || (echo [ERROR] pnpm not found, run: npm i -g pnpm & pause & exit /b 1)
