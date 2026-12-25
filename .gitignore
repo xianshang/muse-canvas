@@ -53,3 +53,6 @@ session*.json
 
 # 系统文件
 .DS_Store
+
+# 网关本地渠道配置（含本机地址/Key 环境变量名，不进仓库）
+gateway/channels.json

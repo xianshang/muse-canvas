@@ -84,7 +84,9 @@ class ChannelScheduler:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.probe_interval_s = probe_interval_s
-        self.db = sqlite3.connect(self.db_path)
+        # check_same_thread=False：网关多线程进程复用调度器时由调用方
+        # 持锁串行化（gateway.Gateway.lock）；单进程内调度用法不受影响。
+        self.db = sqlite3.connect(self.db_path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
         self.db.commit()
