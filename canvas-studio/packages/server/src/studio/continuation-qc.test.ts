@@ -9,6 +9,7 @@ import { FsStorage } from "../storage/fs-storage.js";
 import { ProviderManager } from "../providers/manager.js";
 import { runCommand } from "../video/ffmpeg.js";
 import { StudioAssetService } from "./assets.js";
+import { CharacterService, type CharacterProfileFields } from "./characters.js";
 import { PromptLibraryService } from "./prompts.js";
 import { StoryboardService, type StoryboardShotRecord } from "./storyboard.js";
 import { AgentOrchestratorService } from "./orchestrator.js";
@@ -83,6 +84,26 @@ async function mkImageAsset(assets: StudioAssetService, name: string, category: 
     return a.id;
 }
 
+const FULL_PROFILE: CharacterProfileFields = {
+    age: "28 岁",
+    face: "鹅蛋脸、清冷杏眼、高鼻梁",
+    hair: "及肩黑直发",
+    costume: "深灰双排扣风衣、黑色高领内搭",
+    accessories: "银色腕表",
+    build: "身形修长挺拔",
+    temperament: "冷静克制",
+    signature: "左腕旧铜色时间码怀表",
+};
+
+/** 新流程：拆解出的角色只有结构化草稿，先补全并锁定设定卡，再进入定妆锁版闸门 */
+async function confirmDraftProfiles(h: Harness, projectId: string): Promise<void> {
+    const characterService = new CharacterService(h.storage, h.assets, h.providers, h.storyboard);
+    const chars = h.storyboard.getProject(projectId)!.memory.characters;
+    for (const c of chars) {
+        await characterService.updateProfile(projectId, c.name, { profile: FULL_PROFILE, confirm: true, lock: true });
+    }
+}
+
 /** 合成一段 2s testsrc2 动态视频，可选带 sine 音轨 */
 async function synthVideo(filePath: string, opts: { withAudio: boolean }): Promise<void> {
     const args = ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=2"];
@@ -145,7 +166,7 @@ test("纯函数：resolveContinuation 显式/整集/首镜与 buildContinuationP
         'video_mode="extend"',
         "videos[0]",
         "【参考顺序】",
-        "角色在前、场景在后",
+        "全项目统一参考顺序：角色主锚点 → 角色多视角参考 → 场景 → 首帧 → 尾帧",
         "【声线与音频参考】",
         "audios[0]",
         "环境音底噪",
@@ -246,7 +267,8 @@ test("HTTP 续集链：续接上一镜 extend（无音轨跳过 audios / 有音�
         assert.ok(second.json.task.prompt.includes("已跳过音频参考"));
         assert.equal(second.json.continuation.mode, "extend");
         assert.equal(second.json.continuation.audioReference.available, false);
-        assert.deepEqual(second.json.lockedReferences.referenceAssetIds, [image1, char1, char2, scene1]);
+        // 统一参考顺序：角色参考（遗留的额外角色图按角色顺序）在前，场景其后，首帧（分镜图）最后
+        assert.deepEqual(second.json.lockedReferences.referenceAssetIds, [char1, char2, scene1, image1]);
         assert.ok(second.json.shot.videoAssetId);
         // 无音轨时不得提取出续接音频资产
         assert.equal(
@@ -291,11 +313,14 @@ test("HTTP 续集链：续接上一镜 extend（无音轨跳过 audios / 有音�
         assert.equal(third.status, 200);
         const refs = third.json.task.referenceAssetIds as string[];
         assert.equal(third.json.continuation.mode, "last_frame");
-        const frameAsset = h.assets.getAsset(refs[0]);
+        // 统一参考顺序：角色参考 → 场景 → 首帧（上一镜尾帧）→ 尾帧（分镜显式尾帧）
+        const frameAsset = h.assets.getAsset(refs[3]);
         assert.ok(frameAsset);
         assert.equal(frameAsset!.metadata?.role, "continuation_last_frame");
         assert.equal(frameAsset!.metadata?.sourceVideoAssetId, audioVideoAsset.id);
-        assert.deepEqual(refs, [refs[0], lastFrame, char1, char2, scene1, image1]);
+        assert.deepEqual(refs, [char1, char2, scene1, refs[3], lastFrame]);
+        assert.equal(third.json.task.params.firstFrameAssetId, refs[3]);
+        assert.equal(third.json.task.params.lastFrameAssetId, lastFrame);
         assert.ok(third.json.task.prompt.includes("上一镜尾帧作为本镜首帧"));
         assert.equal(third.json.continuation.audioReference.available, true);
         assert.ok(Array.isArray(third.json.task.params.inputAudios));
@@ -321,7 +346,9 @@ test("批量出片串行续接链：按依赖顺序执行、上游失败下游�
             aspectRatio: "16:9",
             shotCount: 3,
         });
-        for (const gate of ["scriptApproved", "castingLocked", "storyboardApproved", "renderApproved"]) {
+        await h.orchestrator.approveGate(pipeline.id, { gate: "scriptApproved", approved: true });
+        await confirmDraftProfiles(h, pipeline.projectId);
+        for (const gate of ["castingLocked", "storyboardApproved", "renderApproved"]) {
             await h.orchestrator.approveGate(pipeline.id, { gate: gate as never, approved: true });
         }
         // 整集连续续接
@@ -363,7 +390,9 @@ test("批量出片串行续接链：按依赖顺序执行、上游失败下游�
 
         // 上游失败 → 下游阻断：模拟第 1 镜任务失败
         const p2 = await h.orchestrator.startPipeline({ idea: "第二集雨夜追逐反转", aspectRatio: "16:9", shotCount: 3 });
-        for (const gate of ["scriptApproved", "castingLocked", "storyboardApproved", "renderApproved"]) {
+        await h.orchestrator.approveGate(p2.pipeline.id, { gate: "scriptApproved", approved: true });
+        await confirmDraftProfiles(h, p2.pipeline.projectId);
+        for (const gate of ["castingLocked", "storyboardApproved", "renderApproved"]) {
             await h.orchestrator.approveGate(p2.pipeline.id, { gate: gate as never, approved: true });
         }
         await api(h.baseUrl, `/api/studio/projects/${p2.pipeline.projectId}/continuation`, {

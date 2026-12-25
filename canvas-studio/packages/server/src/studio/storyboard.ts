@@ -3,9 +3,16 @@ import { z } from "zod";
 import type { CanvasConnection, CanvasDocument, CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { FsStorage } from "../storage/fs-storage.js";
 import type { StudioAssetService } from "./assets.js";
+import type { CharacterMemoryEntry } from "./characters.js";
+import {
+    buildReferenceOrder,
+    characterRefEntriesFromMemory,
+    referenceOrderIds,
+    type RegenerateContext,
+} from "./reference-order.js";
 
 export interface ProjectMemory {
-    characters: Array<{ name: string; description: string; assetId?: string; locked?: boolean; voice?: string }>;
+    characters: CharacterMemoryEntry[];
     scenes: Array<{ name: string; description: string; assetId?: string }>;
     lastEpisodeNumber: number;
     lastEpisodeEndFrameAssetId?: string;
@@ -268,6 +275,38 @@ export class StoryboardService {
         });
     }
 
+    /** 统一参考排序的上下文：把项目记忆里的角色（主锚点 + 多视角参考）整理成排序输入 */
+    buildReferenceContext(projectIdOrProject: string | StudioProjectRecord): RegenerateContext {
+        const project = typeof projectIdOrProject === "string" ? this.getProject(projectIdOrProject) : projectIdOrProject;
+        if (!project) return { characters: [] };
+        return {
+            characters: characterRefEntriesFromMemory(project.memory.characters, (id) => this.assets.resolveLockedAsset(id)?.id ?? id),
+        };
+    }
+
+    /** 按全项目统一参考顺序生成 @ImageN 标签：角色主锚点 → 角色多视角参考 → 场景 → 首帧 → 尾帧 */
+    private computeOrderedReferenceTags(input: {
+        project: StudioProjectRecord;
+        characterAssetIds: string[];
+        sceneAssetId: string | null;
+        firstFrameAssetId: string | null;
+        lastFrameAssetId: string | null;
+    }): string[] {
+        const ctx = this.buildReferenceContext(input.project);
+        const order = buildReferenceOrder({
+            characters: ctx.characters,
+            extraCharacterAssetIds: input.characterAssetIds,
+            sceneAssetId: input.sceneAssetId,
+            firstFrameAssetId: input.firstFrameAssetId,
+            lastFrameAssetId: input.lastFrameAssetId,
+        });
+        return order.map((entry, idx) => {
+            const resolved = this.assets.resolveLockedAsset(entry.assetId);
+            const label = resolved ? `${resolved.name}${resolved.locked ? "·锁版" : ""}` : entry.name || entry.assetId;
+            return `@Image${idx + 1} (${label})`;
+        });
+    }
+
     async upsertShot(projectId: string, raw: z.input<typeof upsertShotSchema>): Promise<StoryboardShotRecord> {
         const project = this.getProject(projectId);
         if (!project) throw new Error("PROJECT_NOT_FOUND");
@@ -278,7 +317,16 @@ export class StoryboardService {
         // 自动把引用角色资产解析到锁定版（防换脸漂移）
         const resolvedCharIds = parsed.characterAssetIds.map((id) => this.assets.resolveLockedAsset(id)?.id ?? id);
         const resolvedSceneId = parsed.sceneAssetId ? (this.assets.resolveLockedAsset(parsed.sceneAssetId)?.id ?? parsed.sceneAssetId) : null;
-        const referenceTags = this.computeReferenceTags(resolvedCharIds, resolvedSceneId);
+        const effectiveFirstFrameId =
+            parsed.firstFrameAssetId !== undefined ? parsed.firstFrameAssetId : existing?.firstFrameAssetId ?? null;
+        const effectiveLastFrameId = parsed.lastFrameAssetId !== undefined ? parsed.lastFrameAssetId : existing?.lastFrameAssetId ?? null;
+        const referenceTags = this.computeOrderedReferenceTags({
+            project,
+            characterAssetIds: resolvedCharIds,
+            sceneAssetId: resolvedSceneId,
+            firstFrameAssetId: effectiveFirstFrameId,
+            lastFrameAssetId: effectiveLastFrameId,
+        });
 
         const id = existing?.id ?? parsed.id ?? `shot_${randomUUID().slice(0, 10)}`;
         const canvasNodeId = existing?.canvasNodeId ?? `node_${id}`;
@@ -512,8 +560,14 @@ export class StoryboardService {
                 },
             });
 
-            // 资产 -> 分镜连线（决定 @Image1, @Image2 顺序）
-            const refIds = [...shot.characterAssetIds, ...(shot.sceneAssetId ? [shot.sceneAssetId] : [])];
+            // 资产 -> 分镜连线（统一参考顺序：角色主锚点 → 多视角 → 场景 → 首帧 → 尾帧）
+            const refIds = referenceOrderIds({
+                characters: characterRefEntriesFromMemory(project.memory.characters, (id) => this.assets.resolveLockedAsset(id)?.id ?? id),
+                extraCharacterAssetIds: shot.characterAssetIds,
+                sceneAssetId: shot.sceneAssetId,
+                firstFrameAssetId: shot.firstFrameAssetId,
+                lastFrameAssetId: shot.lastFrameAssetId,
+            });
             refIds.forEach((refId, refIdx) => {
                 const refNodeId = ensureAssetNode(refId);
                 if (refNodeId) {

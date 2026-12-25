@@ -41,6 +41,31 @@ export interface GenerationTaskRecord {
     completedAt: string | null;
 }
 
+/**
+ * 从有序参考列表中定位首帧/尾帧：
+ * - 新协议（统一参考顺序）：params.firstFrameAssetId / params.lastFrameAssetId 按资产 ID 定位，其余参考按原顺序传入；
+ * - 兼容旧任务：refs[0] 为首帧，useLastFrame=true 时 refs[1] 为尾帧。
+ */
+export function pickVideoFrameRefs(
+    refs: ReferenceImageInput[],
+    params: Record<string, unknown>,
+): { firstFrame: ReferenceImageInput | undefined; lastFrame: ReferenceImageInput | undefined; restRefs: ReferenceImageInput[] } {
+    if (typeof params.firstFrameAssetId === "string" && params.firstFrameAssetId) {
+        const firstFrame = refs.find((r) => r.assetId === params.firstFrameAssetId);
+        if (firstFrame) {
+            const lastFrame =
+                typeof params.lastFrameAssetId === "string" && params.lastFrameAssetId
+                    ? refs.find((r) => r.assetId === params.lastFrameAssetId && r !== firstFrame)
+                    : undefined;
+            return { firstFrame, lastFrame, restRefs: refs.filter((r) => r !== firstFrame && r !== lastFrame) };
+        }
+    }
+    const firstFrame = refs[0];
+    const lastFrame = refs.length > 1 && params.useLastFrame === true ? refs[1] : undefined;
+    const restRefs = lastFrame ? refs.slice(2) : refs.slice(1);
+    return { firstFrame, lastFrame, restRefs };
+}
+
 export interface SubmitTaskInput {
     idempotencyKey?: string;
     projectId?: string;
@@ -410,9 +435,7 @@ export class ProviderManager {
                         completedAt: new Date().toISOString(),
                     });
                 } else if (current.kind === "video") {
-                    const firstFrame = refs[0];
-                    const lastFrame = refs.length > 1 && current.params.useLastFrame === true ? refs[1] : undefined;
-                    const restRefs = lastFrame ? refs.slice(2) : refs.slice(1);
+                    const { firstFrame, lastFrame, restRefs } = pickVideoFrameRefs(refs, current.params);
                     const videoMode =
                         current.params.videoMode === "extend" || current.params.videoMode === "edit"
                             ? current.params.videoMode
@@ -521,9 +544,7 @@ export class ProviderManager {
                         : [];
                     this.updateTaskRow(taskId, { status: "completed", degradations: out.degradations, resultAssetIds: assetIds, completedAt: new Date().toISOString() });
                 } else if (task.kind === "video") {
-                    const firstFrame = refs[0];
-                    const lastFrame = refs.length > 1 && task.params.useLastFrame === true ? refs[1] : undefined;
-                    const restRefs = lastFrame ? refs.slice(2) : refs.slice(1);
+                    const { firstFrame, lastFrame, restRefs } = pickVideoFrameRefs(refs, task.params);
                     let handle = await adapter.createVideoTask({
                         model: task.model,
                         prompt: task.prompt,

@@ -12,6 +12,11 @@ import {
     type ShotVideoMode,
 } from "./regenerate.js";
 import type { ProjectMemory, StoryboardService, StoryboardShotRecord } from "./storyboard.js";
+import {
+    buildCharacterConsistencyClause,
+    buildReferenceOrder,
+    UNIFIED_REFERENCE_ORDER_LABEL,
+} from "./reference-order.js";
 
 export type ContinuationMode = "none" | "extend" | "last_frame";
 
@@ -105,6 +110,8 @@ export function buildContinuationPrompt(
         prevShot: Pick<StoryboardShotRecord, "episode" | "scene" | "shot" | "title" | "camera">;
         /** true=已附带上一镜音轨作为 audios 参考；false=上一镜无音轨已跳过；undefined=不涉及 */
         audioReference?: boolean;
+        /** 锁定的角色设定卡固定字段引用块（原样追加，不改变顺序） */
+        characterClause?: string;
     },
 ): string {
     const prevLabel = `${shotOrderLabel(opts.prevShot)}《${opts.prevShot.title}》${opts.prevShot.camera ? `（${opts.prevShot.camera}）` : ""}`;
@@ -119,7 +126,11 @@ export function buildContinuationPrompt(
     } else {
         parts.push("【续接方式】以上一镜尾帧作为本镜首帧（image 首帧参考）开始，从该画面构图、人物姿态与光线继续向前发展。");
     }
-    parts.push("【参考顺序】本镜角色定妆图与场景图参考顺序保持不变（角色在前、场景在后），续接素材不改变角色/场景参考顺序。");
+    const clause = (opts.characterClause ?? "").trim();
+    if (clause && !basePrompt.includes("【角色固定设定】")) parts.push(clause);
+    parts.push(
+        `【参考顺序】全项目统一参考顺序：${UNIFIED_REFERENCE_ORDER_LABEL}；续接素材不改变角色主锚点、角色多视角参考与场景图的先后顺序。`,
+    );
     if (opts.audioReference === true) {
         parts.push(
             "【声线与音频参考】已附带上一镜成片音轨（audios[0]）作为声线参考：本镜旁白/台词音色与声线、语速与语气、环境音底噪与空间感必须与上一段保持一致，不得更换配音音色或突然改变环境声场。",
@@ -233,8 +244,9 @@ export class ContinuationService {
         if (!project) throw new Error("PROJECT_NOT_FOUND");
         const allShots = this.storyboard.listShots(project.id);
         const resolved = resolveContinuation(shot, allShots, project.memory);
+        const ctx = this.storyboard.buildReferenceContext(project.id);
         if (resolved.mode === "none" || !resolved.fromShotId) {
-            return { plan: buildLockedRegeneratePlan(shot, "video", overrideVideoMode), continuation: null };
+            return { plan: buildLockedRegeneratePlan(shot, "video", overrideVideoMode, ctx), continuation: null };
         }
         const prev = allShots.find((s) => s.id === resolved.fromShotId);
         if (!prev) {
@@ -284,10 +296,15 @@ export class ContinuationService {
         if (resolved.mode === "extend") {
             const buffer = await readFile(prevFile.filePath);
             const dataUrl = `data:${prevFile.mimeType};base64,${buffer.toString("base64")}`;
-            const base = buildLockedRegeneratePlan(shot, "video", overrideVideoMode ?? "extend");
+            const base = buildLockedRegeneratePlan(shot, "video", overrideVideoMode ?? "extend", ctx);
             const params: Record<string, unknown> = { ...base.params, videoMode: "extend", inputVideos: [dataUrl] };
             if (audioDataUrl) params.inputAudios = [audioDataUrl];
-            const prompt = buildContinuationPrompt(shot.prompt, { mode: "extend", prevShot: prev, audioReference: audioInfo.available });
+            const prompt = buildContinuationPrompt(shot.prompt, {
+                mode: "extend",
+                prevShot: prev,
+                audioReference: audioInfo.available,
+                characterClause: buildCharacterConsistencyClause(ctx.characters ?? []),
+            });
             const info: ContinuationInfo = {
                 mode: "extend",
                 fromShotId: prev.id,
@@ -314,25 +331,32 @@ export class ContinuationService {
 
         // last_frame：把上一镜尾帧作为本镜首帧（first_frame / image）传入
         const frame = await this.ensurePreviousLastFrameAsset(prev, project.id);
-        const characterAssetIds = uniq(shot.characterAssetIds ?? []);
         const sceneAssetId = shot.sceneAssetId || null;
         const lastFrameAssetId = shot.lastFrameAssetId || null;
-        const originalFirstFrame = shot.firstFrameAssetId || shot.imageAssetId || null;
-        const referenceAssetIds = uniq([
-            frame.asset.id,
-            lastFrameAssetId,
-            ...characterAssetIds,
+        const order = buildReferenceOrder({
+            characters: ctx.characters ?? [],
+            extraCharacterAssetIds: shot.characterAssetIds ?? [],
             sceneAssetId,
-            originalFirstFrame && originalFirstFrame !== frame.asset.id ? originalFirstFrame : null,
-        ]);
+            firstFrameAssetId: frame.asset.id,
+            lastFrameAssetId,
+        });
+        const referenceAssetIds = order.map((e) => e.assetId);
+        const characterAssetIds = order.filter((e) => e.role === "character_main" || e.role === "character_view").map((e) => e.assetId);
         const params: Record<string, unknown> = {
             seconds: shot.durationSec,
             aspectRatio: shot.aspectRatio,
             useLastFrame: Boolean(lastFrameAssetId),
+            firstFrameAssetId: frame.asset.id,
         };
+        if (lastFrameAssetId) params.lastFrameAssetId = lastFrameAssetId;
         if (overrideVideoMode === "edit") params.videoMode = "edit";
         if (audioDataUrl) params.inputAudios = [audioDataUrl];
-        const prompt = buildContinuationPrompt(shot.prompt, { mode: "last_frame", prevShot: prev, audioReference: audioInfo.available });
+        const prompt = buildContinuationPrompt(shot.prompt, {
+            mode: "last_frame",
+            prevShot: prev,
+            audioReference: audioInfo.available,
+            characterClause: buildCharacterConsistencyClause(ctx.characters ?? []),
+        });
         const info: ContinuationInfo = {
             mode: "last_frame",
             fromShotId: prev.id,
@@ -356,11 +380,12 @@ export class ContinuationService {
                 firstFrameAssetId: frame.asset.id,
                 lastFrameAssetId,
                 referenceAssetIds,
+                referenceOrder: order,
                 aspectRatio: shot.aspectRatio,
                 durationSec: shot.durationSec,
                 prompt,
                 videoMode: (params.videoMode as ShotVideoMode | undefined) ?? "standard",
-                note: `固定角色/场景/首帧参考重抽：保持画幅、时长与参考顺序；续接模式：上一镜尾帧作为本镜首帧 + 自动附加连续性约束；${audioInfo.note}；不承诺 seed 确定性。`,
+                note: `固定参考重抽：参考顺序统一为「${UNIFIED_REFERENCE_ORDER_LABEL}」，保持画幅、时长与锁定角色设定；续接模式：上一镜尾帧作为本镜首帧 + 自动附加连续性约束；${audioInfo.note}；不承诺 seed 确定性。`,
                 continuation: info,
             },
         };

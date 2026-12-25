@@ -6,6 +6,7 @@ import test from "node:test";
 import { FsStorage } from "../storage/fs-storage.js";
 import { ProviderManager } from "../providers/manager.js";
 import { StudioAssetService } from "./assets.js";
+import { CharacterService, type CharacterProfileFields } from "./characters.js";
 import { PromptLibraryService } from "./prompts.js";
 import { StoryboardService } from "./storyboard.js";
 import { AgentOrchestratorService, GateBlockedError } from "./orchestrator.js";
@@ -93,9 +94,35 @@ test("全栈本地创作内核集成测试：SQLite+CAS去重、角色锁版、�
         await assert.rejects(() => orchestrator.generateCastingAssets(started.pipeline.id), GateBlockedError);
         await orchestrator.approveGate(started.pipeline.id, { gate: "scriptApproved" });
 
-        // 闸门 1 通过后可执行定妆生成并锁版
+        // 新流程：角色先补全并锁定结构化设定卡（导入/拆解只给草稿，确认前拦截定妆生成）
+        const characterService = new CharacterService(storage, assets, providers, storyboard);
+        const draftChars = storyboard.getProject(started.pipeline.projectId)!.memory.characters;
+        assert.ok(draftChars.length >= 2);
+        await assert.rejects(
+            () => orchestrator.generateCastingAssets(started.pipeline.id),
+            (err: unknown) => (err as { code?: string }).code === "PROFILE_NOT_CONFIRMED",
+        );
+        const profile: CharacterProfileFields = {
+            age: "26 岁",
+            face: "鹅蛋脸、清冷杏眼、高鼻梁",
+            hair: "及肩黑直发、微湿质感",
+            costume: "深灰双排扣风衣、黑色高领内搭",
+            accessories: "银色腕表",
+            build: "身形修长挺拔",
+            temperament: "冷静克制",
+            signature: "左腕旧铜色时间码怀表",
+        };
+        for (const c of draftChars) {
+            await characterService.updateProfile(started.pipeline.projectId, c.name, { profile, confirm: true, lock: true });
+        }
+
+        // 闸门 1 通过后可执行三视图定妆生成并锁版
         const casting = await orchestrator.generateCastingAssets(started.pipeline.id);
-        assert.ok(casting.tasks.length >= 3);
+        assert.ok(casting.tasks.length >= 3 * draftChars.length);
+        for (const c of storyboard.getProject(started.pipeline.projectId)!.memory.characters) {
+            assert.equal(characterService.listProjectVersions(started.pipeline.projectId, c.name).length, 3);
+            assert.equal(c.views?.length, 2);
+        }
 
         // 未过闸门 2/3/4 时严禁批量出图
         await assert.rejects(() => orchestrator.runBatchImages(started.pipeline.id), GateBlockedError);

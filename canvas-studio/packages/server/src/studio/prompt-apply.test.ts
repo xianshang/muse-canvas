@@ -15,7 +15,7 @@ import { SoundChannelService } from "./audio.js";
 import { mapPromptToShot } from "./prompt-apply.js";
 import { mountStudio } from "../server/studio.js";
 
-test("mapPromptToShot：@ImageN 按视频参考顺序映射并附带清晰图例与越界提示", () => {
+test("mapPromptToShot：@ImageN 按全项目统一参考顺序（角色主锚点→多视角→场景→首帧→尾帧）映射并附带清晰图例与越界提示", () => {
     const shot = {
         characterAssetIds: ["char-1", "char-2"],
         sceneAssetId: "scene-1",
@@ -38,20 +38,22 @@ test("mapPromptToShot：@ImageN 按视频参考顺序映射并附带清晰图例
     );
     assert.deepEqual(
         mapped.referenceOrder.map((s) => `${s.index}:${s.role}:${s.assetId}`),
-        ["1:first_frame:first-1", "2:last_frame:last-1", "3:character:char-1", "4:character:char-2", "5:scene:scene-1"],
+        ["1:character:char-1", "2:character:char-2", "3:scene:scene-1", "4:first_frame:first-1", "5:last_frame:last-1"],
     );
     assert.equal(mapped.placeholders.length, 6);
     assert.equal(mapped.placeholders[0].placeholder, "@Image1");
-    assert.equal(mapped.placeholders[0].slot?.roleLabel, "首帧参考");
-    assert.equal(mapped.placeholders[0].slot?.name, "首帧图");
-    assert.equal(mapped.placeholders[1].slot?.roleLabel, "尾帧参考");
-    assert.equal(mapped.placeholders[2].slot?.roleLabel, "角色定妆");
-    assert.equal(mapped.placeholders[4].slot?.roleLabel, "场景");
+    assert.equal(mapped.placeholders[0].slot?.roleLabel, "角色主锚点");
+    assert.equal(mapped.placeholders[0].slot?.name, "女主");
+    assert.equal(mapped.placeholders[1].slot?.roleLabel, "角色主锚点");
+    assert.equal(mapped.placeholders[2].slot?.roleLabel, "场景");
+    assert.equal(mapped.placeholders[4].slot?.roleLabel, "尾帧参考");
     assert.equal(mapped.placeholders[5].mapped, false);
     assert.equal(mapped.warnings.length, 1);
     assert.match(mapped.warnings[0], /@Image9/);
-    assert.match(mapped.legend, /@Image1=首帧参考「首帧图」/);
-    assert.match(mapped.legend, /@Image2=尾帧参考「尾帧图」/);
+    assert.match(mapped.legend, /@Image1=角色主锚点「女主」/);
+    assert.match(mapped.legend, /@Image3=场景「雨夜街角」/);
+    assert.match(mapped.legend, /@Image4=首帧参考「首帧图」/);
+    assert.match(mapped.legend, /@Image5=尾帧参考「尾帧图」/);
     assert.ok(mapped.prompt.startsWith("[参考图映射"));
     assert.ok(mapped.prompt.endsWith("@Image1 走向 @Image2，@Image3 与 @Image4 站在 @Image5，参考 @Image9"));
     assert.deepEqual(mapped.preserved, {
@@ -170,12 +172,12 @@ test("POST /shots/:shotId/apply-prompt：写入提示词并保留角色/场景/�
         assert.equal(applied.ok, true);
         assert.match(applied.shot.prompt, /^\[参考图映射/);
         assert.match(applied.shot.prompt, /@Image1 中女主 @Image2 回头，背景是 @Image3$/);
-        assert.match(applied.shot.prompt, /@Image1=首帧参考「首帧参考」/);
-        assert.match(applied.shot.prompt, /@Image2=尾帧参考「尾帧参考」/);
-        assert.match(applied.shot.prompt, /@Image3=角色定妆「女主林晚」/);
+        assert.match(applied.shot.prompt, /@Image1=角色主锚点「女主林晚」/);
+        assert.match(applied.shot.prompt, /@Image2=场景「雨夜霓虹街角」/);
+        assert.match(applied.shot.prompt, /@Image3=首帧参考「首帧参考」/);
         assert.equal(applied.mapping.placeholders.length, 3);
-        assert.equal(applied.mapping.placeholders[0].slot?.roleLabel, "首帧参考");
-        assert.equal(applied.mapping.placeholders[2].slot?.name, "女主林晚");
+        assert.equal(applied.mapping.placeholders[0].slot?.roleLabel, "角色主锚点");
+        assert.equal(applied.mapping.placeholders[2].slot?.name, "首帧参考");
         assert.deepEqual(applied.mapping.warnings, []);
         // 参考图绑定、画幅、时长保持不变
         assert.deepEqual(applied.shot.characterAssetIds, [char1]);

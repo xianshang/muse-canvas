@@ -56,6 +56,16 @@ python3 p2/import_awesome_muse.py --dry-run           # 仅预览变更
 - **带问题反馈重抽**：`POST /api/studio/projects/:projectId/shots/:shotId/qc-reroll` 必须携带 `confirm: true`（界面先弹出确认，说明消耗额度与具体问题）；后端把问题清单拼成「【质检问题修正要求】…」附加修正说明并入提示词重抽，同时仍锁定原角色/场景/首尾帧参考。重试上限默认 1 次，可在流水线「带反馈重抽最多重试」设为 1–3 次并持久化到项目记忆（`PATCH /api/studio/projects/:projectId/voice` 的 `qcMaxRetries`），达到上限返回 409 `QC_RETRY_LIMIT`，不会自动无限扣额度；新视频作为新资产保存并通过 `parentAssetId` 指向旧版本，历史尝试记录不覆盖。
 - **固定 TTS 音色（旁白/台词一致）**：`PATCH /api/studio/projects/:projectId/voice` 可为项目设置固定旁白音色 `ttsVoice` 并为每个角色设置固定音色 `characters[].voice`；`POST /api/studio/projects/:projectId/shots/:shotId/narration`（卡片「生成旁白（固定音色）」按钮）按「显式指定 > 台词开头「角色名：」对应的角色音色 > 项目固定旁白音色 > 默认音色」解析音色，自动去掉「旁白：」/角色名前缀后送入 TTS，并把音色与来源写入音轨资产标签与 metadata，与既有 FFmpeg 合片、字幕与 BGM 压低混音直接衔接。
 
+## 角色设计：结构化设定卡、三视图定妆板、统一参考顺序与抽卡版本管理
+
+以下能力为独立实现（思路参考 reelgraph-studio 的角色设定卡与抽卡版本管理，未复制其代码或资源），全部基于本地 SQLite 与本地资产存储，不做需要外部视觉 Provider 的人脸相似度检测：
+
+- **结构化角色设定卡（8 项固定字段）**：每个角色在项目记忆 `memory.characters[]` 中保存 `profile`（年龄感、脸型与五官特征、发型发色、服装、配饰、体态、气质、标志物）、`profileConfirmed` / `profileLocked` / `profileDraft`。`PATCH /api/studio/projects/:projectId/characters/:name` 支持 `{ profile }` 保存、`{ confirm: true }` 确认、`{ lock: true }` 锁定、`{ unlock: true }` 解锁；任一字段为空时确认/锁定返回 409 `PROFILE_INCOMPLETE` 并列出缺项。锁定后所有定妆生成、分镜提示词、单镜重绘/重抽、续集链都通过同一套拼装函数（`buildCharacterDesignPrompt` / `buildCharacterConsistencyClause`）原样引用这 8 项固定设定，不再使用「电影级角色定妆照，主角，面部特征稳定」这类兜底泛化描述。导入剧本只识别到角色名时，系统给出结构化草稿（`profileDraft: true`）并在阶段 2 提示补全，确认前闸门 2 会拦截定妆与锁版，不会盲生。
+- **三视图定妆板（正面 / 侧面 / 四分之三侧面）**：`POST /api/studio/projects/:projectId/characters/:name/views`（可带 `angles` 重抽单张或整套）按同一设定卡提示词 + 统一画风与光线描述为每个视角各生成一张定妆图并登记为新版本；`POST .../characters/:name/views/upload` 支持上传自己的参考图替换某视角（同样保留为新版本）；`POST .../characters/:name/versions/:versionId/main`（`{ lock: true }`）把某版本设为主锚点并锁版，其余未淘汰版本自动成为该角色的多视角参考图（`memory.characters[].views`，主锚点所在视角不重复列出）。
+- **全项目统一参考图排序**：`packages/server/src/studio/reference-order.ts` 的 `buildReferenceOrder` 固定排序为「角色主锚点（多角色按项目角色顺序）→ 该角色其他视角图 → 遗留角色参考 → 场景图 → 首帧 → 尾帧」，按 `assetId` 去重。批量生成、单镜重绘/重抽、提示词库套用（`@ImageN` 映射与图例）、续集链（`last_frame` 尾帧作首帧）、画布参考连线全部调用同一个排序函数，保证顺序不会乱。
+- **抽卡版本管理**：新增 SQLite 表 `character_versions`，每次定妆生成/重抽/上传都新增版本并记录版本号、图片资产、视角、设定卡快照、实际使用提示词、时间、是否主锚点与状态（`candidate` 待选 / `locked` 已锁版 / `eliminated` 已淘汰），不覆盖旧版本。`POST .../versions/:versionId/eliminate` 淘汰坏版本（保留记录，已淘汰版本不可设为主锚点）、`POST .../versions/:versionId/restore` 恢复；锁版后引用它的分镜在 `GET /api/studio/projects/:projectId/workspace` 的 `shotCharacterVersions` 与重抽响应的 `characterVersionRefs` 中返回引用版本（如 `林晚 v1·已锁版`），流水线分镜卡片显示「引用版本 @Image1 林晚 v1·已锁版」。
+- **验证方式**：`packages/server/src/studio/character-design.test.ts` 覆盖设定卡拼装与锁定引用、三视图/主锚点、统一排序函数在各路径一致、版本历史与锁版/淘汰/恢复/上传替换、仅名字草稿拦截；未使用真实 Muse 账号 Cookie，定妆图由内置 Mock Provider 生成占位图完成全链路验证（Node 36 项测试、Python 290 项测试全部通过）。
+
 ## 界面效果图
 
 以下均为本地运行统一工作台（`./start.sh`，`http://127.0.0.1:17371`）在 1440×900 桌面视口下的实景截图（mock 模式）：
@@ -99,6 +109,16 @@ python3 p2/import_awesome_muse.py --dry-run           # 仅预览变更
 ![续接链状态与上一镜音轨声线参考](docs/images/audio-voice-reference.png)
 
 ![本地质检结果与带反馈重抽](docs/images/qc-feedback-reroll.png)
+
+### 3.3 角色设定卡、三视图定妆板与抽卡版本管理（`/` 流水线 · 阶段 2）
+
+阶段 2 每个角色一张结构化设定卡（8 项字段可编辑、保存、确认、锁定/解锁），锁定后只读；三视图定妆板显示正面 / 侧面 / 四分之三侧面缩略图、主锚点角标与已锁版版本号，支持重抽单张/整套、设为主锚点、上传替换；抽卡版本历史列出每次生成/重抽的版本号、视角、状态（待选 / 已锁版 / 已淘汰）、设定卡快照与操作按钮。分镜卡片同时显示引用版本（`@Image1 林晚 v1·已锁版`）：
+
+![结构化角色设定卡编辑与主锚点标识](docs/images/character-card-editor.png)
+
+![三视图定妆板与抽卡版本历史](docs/images/character-turnaround-versions.png)
+
+![分镜引用版本与统一参考顺序](docs/images/character-shot-ref-version.png)
 
 ### 4. 短剧工具箱与 PIL 封面生成（`/toolbox`）
 

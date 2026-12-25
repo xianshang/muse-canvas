@@ -4,6 +4,65 @@ export type StageIndex = 1 | 2 | 3 | 4 | 5;
 export type StageStatus = "completed" | "active" | "waiting_confirm" | "not_started";
 export type AssetDrawerTab = "casting" | "images" | "media" | "finals";
 
+export type CharacterProfileFieldKey = "age" | "face" | "hair" | "costume" | "accessories" | "build" | "temperament" | "signature";
+export type CharacterProfileFields = Record<CharacterProfileFieldKey, string>;
+
+export interface CharacterViewRef {
+    angle: string;
+    assetId: string;
+    versionId?: string;
+    label?: string;
+}
+
+export interface CharacterMemoryEntry {
+    name: string;
+    description: string;
+    role?: string;
+    assetId?: string;
+    mainAssetId?: string;
+    locked?: boolean;
+    voice?: string;
+    profile?: CharacterProfileFields;
+    profileConfirmed?: boolean;
+    profileConfirmedAt?: string;
+    profileLocked?: boolean;
+    profileLockedAt?: string;
+    profileDraft?: boolean;
+    mainVersionId?: string;
+    views?: CharacterViewRef[];
+}
+
+export type CharacterVersionStatus = "candidate" | "locked" | "eliminated";
+
+export interface CharacterVersionRecord {
+    id: string;
+    projectId: string;
+    characterName: string;
+    versionNo: number;
+    assetId: string;
+    assetUrl: string;
+    viewAngle: string;
+    viewAngleLabel: string;
+    profileSnapshot: CharacterProfileFields;
+    promptUsed: string;
+    status: CharacterVersionStatus;
+    isMain: boolean;
+    sourceTaskId: string | null;
+    createdAt: string;
+}
+
+export interface ShotCharacterVersionRef {
+    name: string;
+    versionId: string;
+    versionNo: number;
+    status: CharacterVersionStatus;
+    statusLabel: string;
+    assetId: string;
+    viewAngle: string;
+    viewAngleLabel: string;
+    label: string;
+}
+
 export interface StudioProject {
     id: string;
     title: string;
@@ -13,7 +72,7 @@ export interface StudioProject {
     status: string;
     shotCount?: number;
     memory: {
-        characters: Array<{ name: string; description: string; assetId?: string; locked?: boolean; voice?: string }>;
+        characters: CharacterMemoryEntry[];
         scenes: Array<{ name: string; description: string; assetId?: string }>;
         lastEpisodeNumber: number;
         lastEpisodeEndFrameAssetId?: string;
@@ -47,7 +106,20 @@ export interface PipelineScript {
 }
 
 export interface PipelineAssetPlan {
-    characters: Array<{ name: string; role: string; visualPrompt: string; assetId?: string; locked?: boolean }>;
+    characters: Array<{
+        name: string;
+        role: string;
+        visualPrompt: string;
+        assetId?: string;
+        locked?: boolean;
+        mainAssetId?: string;
+        mainVersionId?: string;
+        profile?: CharacterProfileFields;
+        profileConfirmed?: boolean;
+        profileLocked?: boolean;
+        profileDraft?: boolean;
+        views?: CharacterViewRef[];
+    }>;
     scenes: Array<{ name: string; lighting: string; visualPrompt: string; assetId?: string }>;
     props: Array<{ name: string; visualPrompt: string; assetId?: string }>;
 }
@@ -165,6 +237,8 @@ export interface WorkspaceSnapshot {
     exports: ExportJobItem[];
     qcRecords?: ShotQcRecord[];
     videoChain?: VideoChainStep[];
+    characterVersions?: CharacterVersionRecord[];
+    shotCharacterVersions?: Record<string, ShotCharacterVersionRef[]>;
 }
 
 export interface ShotQcIssue {

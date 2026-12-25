@@ -1,4 +1,10 @@
 import type { StoryboardShotRecord } from "./storyboard.js";
+import {
+    buildReferenceOrder,
+    UNIFIED_REFERENCE_ORDER_LABEL,
+    type ReferenceRole,
+    type RegenerateContext,
+} from "./reference-order.js";
 
 export type PromptApplyKind = "video" | "image";
 
@@ -8,6 +14,7 @@ export interface ReferenceSlot {
     roleLabel: string;
     assetId: string;
     name: string;
+    characterName?: string;
 }
 
 export interface PlaceholderMapping {
@@ -34,13 +41,6 @@ export interface PromptApplyResult {
     };
 }
 
-const ROLE_LABEL: Record<ReferenceSlot["role"], string> = {
-    first_frame: "首帧参考",
-    last_frame: "尾帧参考",
-    character: "角色定妆",
-    scene: "场景",
-};
-
 const PLACEHOLDER_RE = /(@image\s*|\[图\s*|@图\s*|\bimage\s*)(\d+)/gi;
 
 function uniq(ids: Array<string | null | undefined>): string[] {
@@ -58,52 +58,47 @@ function normalizePlaceholder(prefix: string, digits: string): string {
     return `@Image${digits}`;
 }
 
+function slotRole(role: ReferenceRole): ReferenceSlot["role"] {
+    if (role === "character_main" || role === "character_view") return "character";
+    if (role === "scene") return "scene";
+    if (role === "first_frame") return "first_frame";
+    return "last_frame";
+}
+
 type ShotReferenceLike = Pick<
     StoryboardShotRecord,
     "characterAssetIds" | "sceneAssetId" | "imageAssetId" | "firstFrameAssetId" | "lastFrameAssetId"
 >;
 
 /**
- * 构建与固定参考重抽完全一致的分镜参考图顺序：
- * - video: 首帧（显式 firstFrameAssetId，否则已生成 imageAssetId）→ 可选尾帧 → 角色定妆（按原顺序）→ 场景
- * - image: 角色定妆（按原顺序）→ 场景 → 可选首帧 → 可选尾帧
+ * 构建与批量生成、固定参考重抽、续集链、画布连线完全一致的分镜参考图顺序：
+ * 角色主锚点（按项目角色顺序）→ 角色多视角参考 → 遗留角色参考 → 场景 → 首帧 → 尾帧。
+ * video 首帧 = 显式 firstFrameAssetId，否则已生成的 imageAssetId；image 首帧仅取显式 firstFrameAssetId。
  */
 export function buildReferenceSlots(
     shot: ShotReferenceLike,
     kind: PromptApplyKind,
     assetNames: Map<string, string> = new Map(),
+    ctx?: RegenerateContext,
 ): ReferenceSlot[] {
-    const characters = uniq(shot.characterAssetIds ?? []);
-    const scene = shot.sceneAssetId || null;
     const explicitFirst = shot.firstFrameAssetId || null;
     const last = shot.lastFrameAssetId || null;
-    const entries: Array<{ role: ReferenceSlot["role"]; assetId: string | null }> = [];
-    if (kind === "video") {
-        const videoFirst = explicitFirst || shot.imageAssetId || null;
-        if (videoFirst) entries.push({ role: "first_frame", assetId: videoFirst });
-        if (last) entries.push({ role: "last_frame", assetId: last });
-        for (const id of characters) entries.push({ role: "character", assetId: id });
-        if (scene) entries.push({ role: "scene", assetId: scene });
-    } else {
-        for (const id of characters) entries.push({ role: "character", assetId: id });
-        if (scene) entries.push({ role: "scene", assetId: scene });
-        if (explicitFirst) entries.push({ role: "first_frame", assetId: explicitFirst });
-        if (last) entries.push({ role: "last_frame", assetId: last });
-    }
-    const seen = new Set<string>();
-    const slots: ReferenceSlot[] = [];
-    for (const entry of entries) {
-        if (!entry.assetId || seen.has(entry.assetId)) continue;
-        seen.add(entry.assetId);
-        slots.push({
-            index: slots.length + 1,
-            role: entry.role,
-            roleLabel: ROLE_LABEL[entry.role],
-            assetId: entry.assetId,
-            name: assetNames.get(entry.assetId) || entry.assetId,
-        });
-    }
-    return slots;
+    const firstFrame = kind === "video" ? explicitFirst || shot.imageAssetId || null : explicitFirst;
+    const order = buildReferenceOrder({
+        characters: ctx?.characters ?? [],
+        extraCharacterAssetIds: shot.characterAssetIds ?? [],
+        sceneAssetId: shot.sceneAssetId || null,
+        firstFrameAssetId: firstFrame,
+        lastFrameAssetId: last,
+    });
+    return order.map((entry, idx) => ({
+        index: idx + 1,
+        role: slotRole(entry.role),
+        roleLabel: entry.roleLabel,
+        assetId: entry.assetId,
+        name: assetNames.get(entry.assetId) || entry.name || entry.assetId,
+        characterName: entry.characterName,
+    }));
 }
 
 export function mapPromptToShot(
@@ -111,9 +106,10 @@ export function mapPromptToShot(
     shot: ShotReferenceLike,
     kind: PromptApplyKind = "video",
     assetNames: Map<string, string> = new Map(),
+    ctx?: RegenerateContext,
 ): PromptApplyResult {
     const rawPrompt = promptText.trim();
-    const referenceOrder = buildReferenceSlots(shot, kind, assetNames);
+    const referenceOrder = buildReferenceSlots(shot, kind, assetNames, ctx);
     const found = new Map<number, PlaceholderMapping>();
     for (const match of rawPrompt.matchAll(PLACEHOLDER_RE)) {
         const placeholder = normalizePlaceholder(match[1] ?? "", match[2] ?? "");
@@ -138,7 +134,7 @@ export function mapPromptToShot(
     for (const mapping of placeholders) {
         if (!mapping.mapped && referenceOrder.length > 0) {
             warnings.push(
-                `${mapping.placeholder} 需要第 ${mapping.index} 张参考图，但当前分镜只绑定了 ${referenceOrder.length} 张（顺序：首帧 → 尾帧 → 角色定妆 → 场景），请补齐参考图或调整提示词。`,
+                `${mapping.placeholder} 需要第 ${mapping.index} 张参考图，但当前分镜只绑定了 ${referenceOrder.length} 张（统一顺序：${UNIFIED_REFERENCE_ORDER_LABEL}），请补齐参考图或调整提示词。`,
             );
         }
     }

@@ -1,4 +1,11 @@
 import type { StoryboardShotRecord } from "./storyboard.js";
+import {
+    buildCharacterConsistencyClause,
+    buildReferenceOrder,
+    UNIFIED_REFERENCE_ORDER_LABEL,
+    type ReferenceOrderEntry,
+    type RegenerateContext,
+} from "./reference-order.js";
 
 export type RegenerateKind = "image" | "video";
 export type ShotVideoMode = "standard" | "extend" | "edit";
@@ -37,6 +44,8 @@ export interface LockedRegeneratePlan {
         firstFrameAssetId: string | null;
         lastFrameAssetId: string | null;
         referenceAssetIds: string[];
+        /** 统一参考顺序（角色主锚点 → 角色多视角参考 → 场景 → 首帧 → 尾帧） */
+        referenceOrder: Array<{ role: ReferenceOrderEntry["role"]; roleLabel: string; assetId: string; name: string; characterName?: string }>;
         aspectRatio: string;
         durationSec: number;
         prompt: string;
@@ -44,14 +53,6 @@ export interface LockedRegeneratePlan {
         note: string;
         continuation?: ContinuationInfo | null;
     };
-}
-
-function uniq(ids: Array<string | null | undefined>): string[] {
-    const out: string[] = [];
-    for (const id of ids) {
-        if (id && !out.includes(id)) out.push(id);
-    }
-    return out;
 }
 
 type RegenerateShotLike = Pick<
@@ -67,43 +68,58 @@ type RegenerateShotLike = Pick<
     | "videoMode"
 >;
 
+/** 把锁定的角色固定设定拼进提示词（已包含则原样保留，不重复追加） */
+export function appendCharacterConsistencyClause(prompt: string, ctx?: RegenerateContext): string {
+    const clause = buildCharacterConsistencyClause(ctx?.characters ?? []);
+    if (!clause) return prompt;
+    if (prompt.includes("【角色固定设定】")) return prompt;
+    return prompt.trim() ? `${prompt}\n${clause}` : clause;
+}
+
 /**
- * 构建单镜固定参考重抽计划：
- * - image: 固定角色资产（按原顺序）+ 场景资产（+ 可选首/尾帧资产），保持原提示词与画幅；
- * - video: 首帧（优先显式 firstFrameAssetId，其次已生成的 imageAssetId）+ 可选尾帧 + 角色 + 场景，
- *   保持原提示词、画幅与时长；manager.ts 视频约定 refs[0]=首帧、useLastFrame=true 时 refs[1]=尾帧。
- * 不承诺 seed 确定性，仅锁定参考素材与参数。
+ * 构建单镜固定参考重抽计划（与批量生成、提示词库套用、续集链、画布连线共用同一排序函数）：
+ * - 参考顺序固定为：角色主锚点（按项目角色顺序）→ 角色多视角参考 → 遗留角色参考 → 场景 → 首帧 → 尾帧；
+ * - image: 首帧仅取显式 firstFrameAssetId；video: 首帧优先显式 firstFrameAssetId，其次已生成的 imageAssetId；
+ * - 视频参数带 firstFrameAssetId / lastFrameAssetId，由 Provider 层按 ID 定位首尾帧，其余参考按统一顺序传入；
+ * - 锁定的角色设定卡会作为【角色固定设定】原样拼进提示词；不承诺 seed 确定性。
  */
 export function buildLockedRegeneratePlan(
     shot: RegenerateShotLike,
     kind: RegenerateKind,
     overrideVideoMode?: ShotVideoMode,
+    ctx?: RegenerateContext,
 ): LockedRegeneratePlan {
-    const characterAssetIds = uniq(shot.characterAssetIds ?? []);
+    const characters = ctx?.characters ?? [];
     const sceneAssetId = shot.sceneAssetId || null;
     const explicitFirstFrame = shot.firstFrameAssetId || null;
     const lastFrameAssetId = shot.lastFrameAssetId || null;
     const videoFirstFrame = explicitFirstFrame || shot.imageAssetId || null;
+    const prompt = appendCharacterConsistencyClause(shot.prompt, ctx);
 
     if (kind === "video") {
-        const referenceAssetIds = uniq([
-            videoFirstFrame,
-            ...(lastFrameAssetId ? [lastFrameAssetId] : []),
-            ...characterAssetIds,
+        const order = buildReferenceOrder({
+            characters,
+            extraCharacterAssetIds: shot.characterAssetIds ?? [],
             sceneAssetId,
-        ]);
+            firstFrameAssetId: videoFirstFrame,
+            lastFrameAssetId,
+        });
+        const referenceAssetIds = order.map((e) => e.assetId);
+        const characterAssetIds = order.filter((e) => e.role === "character_main" || e.role === "character_view").map((e) => e.assetId);
         const effectiveVideoMode: ShotVideoMode = overrideVideoMode ?? shot.videoMode ?? "standard";
         const params: Record<string, unknown> = {
             seconds: shot.durationSec,
             aspectRatio: shot.aspectRatio,
             useLastFrame: Boolean(lastFrameAssetId),
         };
+        if (videoFirstFrame) params.firstFrameAssetId = videoFirstFrame;
+        if (lastFrameAssetId) params.lastFrameAssetId = lastFrameAssetId;
         if (effectiveVideoMode === "extend" || effectiveVideoMode === "edit") {
             params.videoMode = effectiveVideoMode;
         }
         return {
             kind,
-            prompt: shot.prompt,
+            prompt,
             aspectRatio: shot.aspectRatio,
             durationSec: shot.durationSec,
             params,
@@ -114,24 +130,28 @@ export function buildLockedRegeneratePlan(
                 firstFrameAssetId: videoFirstFrame,
                 lastFrameAssetId,
                 referenceAssetIds,
+                referenceOrder: order,
                 aspectRatio: shot.aspectRatio,
                 durationSec: shot.durationSec,
-                prompt: shot.prompt,
+                prompt,
                 videoMode: effectiveVideoMode,
-                note: "固定角色/场景/首帧参考重抽：保持原提示词、画幅、时长与参考顺序；不承诺 seed 确定性。",
+                note: `固定参考重抽：参考顺序统一为「${UNIFIED_REFERENCE_ORDER_LABEL}」，保持锁定角色设定、画幅、时长；不承诺 seed 确定性。`,
             },
         };
     }
 
-    const referenceAssetIds = uniq([
-        ...characterAssetIds,
+    const order = buildReferenceOrder({
+        characters,
+        extraCharacterAssetIds: shot.characterAssetIds ?? [],
         sceneAssetId,
-        explicitFirstFrame,
+        firstFrameAssetId: explicitFirstFrame,
         lastFrameAssetId,
-    ]);
+    });
+    const referenceAssetIds = order.map((e) => e.assetId);
+    const characterAssetIds = order.filter((e) => e.role === "character_main" || e.role === "character_view").map((e) => e.assetId);
     return {
         kind,
-        prompt: shot.prompt,
+        prompt,
         aspectRatio: shot.aspectRatio,
         durationSec: shot.durationSec,
         params: { aspectRatio: shot.aspectRatio, n: 1 },
@@ -142,10 +162,11 @@ export function buildLockedRegeneratePlan(
             firstFrameAssetId: explicitFirstFrame,
             lastFrameAssetId,
             referenceAssetIds,
+            referenceOrder: order,
             aspectRatio: shot.aspectRatio,
             durationSec: shot.durationSec,
-            prompt: shot.prompt,
-            note: "固定角色/场景参考重绘：保持原提示词、画幅与参考顺序；不承诺 seed 确定性。",
+            prompt,
+            note: `固定参考重绘：参考顺序统一为「${UNIFIED_REFERENCE_ORDER_LABEL}」，保持锁定角色设定与画幅；不承诺 seed 确定性。`,
         },
     };
 }

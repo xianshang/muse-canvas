@@ -3,6 +3,7 @@ import { AlertCircle, CheckCircle2, X } from "lucide-react";
 import { StudioAssetDrawer } from "../components/studio/asset-drawer";
 import { StudioChatPanel } from "../components/studio/chat-panel";
 import { computeStageStatuses, StudioPipelinePanel } from "../components/studio/pipeline-panel";
+import type { CastingAngle, CharacterProfilePatch } from "../components/studio/character-casting-panel";
 import { StudioTopBar } from "../components/studio/top-bar";
 import type {
     AssetDrawerTab,
@@ -357,6 +358,8 @@ export default function StudioHomePage() {
                     exports: res.data.exports,
                     qcRecords: res.data.qcRecords,
                     videoChain: res.data.videoChain,
+                    characterVersions: res.data.characterVersions ?? [],
+                    shotCharacterVersions: res.data.shotCharacterVersions ?? {},
                 };
                 setWorkspace(ws);
                 if (
@@ -1229,6 +1232,184 @@ export default function StudioHomePage() {
         [activeProjectId, loadOverview, loadWorkspace, showToast],
     );
 
+    // ─── 角色设计：结构化设定卡 / 三视图定妆 / 版本管理 ───
+    const characterApiBase = useCallback(
+        (name: string) =>
+            `/api/studio/projects/${encodeURIComponent(activeProjectId ?? "")}/characters/${encodeURIComponent(name)}`,
+        [activeProjectId],
+    );
+
+    const handleSaveCharacterProfile = useCallback(
+        async (name: string, patch: CharacterProfilePatch) => {
+            if (!activeProjectId) return;
+            setBusyAction(`character:${name}`);
+            try {
+                const res = await studioFetch(characterApiBase(name), {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(patch),
+                });
+                if (!res.ok) {
+                    showToast("err", res.error || "保存角色设定卡失败");
+                    return;
+                }
+                await loadWorkspace(activeProjectId, { autoStage: false });
+                setCanvasRevision((r) => r + 1);
+                if (patch.unlock) {
+                    showToast("ok", `角色「${name}」设定卡已解锁，可继续编辑`);
+                } else if (patch.lock) {
+                    showToast("ok", `角色「${name}」设定卡已锁定：定妆 / 分镜 / 重绘重抽 / 续集链都会原样引用这 8 项设定`);
+                } else if (patch.confirm) {
+                    showToast("ok", `角色「${name}」设定卡已确认，可生成三视图定妆`);
+                } else {
+                    showToast("ok", `角色「${name}」设定卡已保存（修改后需重新确认）`);
+                }
+            } finally {
+                setBusyAction(null);
+            }
+        },
+        [activeProjectId, characterApiBase, loadWorkspace, showToast],
+    );
+
+    const handleGenerateCharacterViews = useCallback(
+        async (name: string, angles?: CastingAngle[]) => {
+            if (!activeProjectId) return;
+            setBusyAction(`character:${name}`);
+            try {
+                const res = await studioFetch(`${characterApiBase(name)}/views`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(angles && angles.length > 0 ? { angles } : {}),
+                });
+                if (!res.ok) {
+                    showToast("err", res.error || "生成三视图定妆失败");
+                    return;
+                }
+                await loadWorkspace(activeProjectId, { autoStage: false });
+                setCanvasRevision((r) => r + 1);
+                showToast(
+                    "ok",
+                    angles && angles.length > 0
+                        ? `角色「${name}」已重抽 ${angles.length} 个视角（旧版本保留在抽卡历史中）`
+                        : `角色「${name}」三视图定妆已生成（正面 / 侧面 / 四分之三侧面，旧版本保留）`,
+                );
+            } finally {
+                setBusyAction(null);
+            }
+        },
+        [activeProjectId, characterApiBase, loadWorkspace, showToast],
+    );
+
+    const handleUploadCharacterView = useCallback(
+        async (name: string, angle: CastingAngle, file: File) => {
+            if (!activeProjectId) return;
+            setBusyAction(`character:${name}`);
+            try {
+                const base64 = await new Promise<string>((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                        const raw = String(reader.result ?? "");
+                        const idx = raw.indexOf(",");
+                        resolve(idx >= 0 ? raw.slice(idx + 1) : raw);
+                    };
+                    reader.onerror = () => reject(new Error("读取本地图片失败"));
+                    reader.readAsDataURL(file);
+                });
+                const res = await studioFetch(`${characterApiBase(name)}/views/upload`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        angle,
+                        filename: file.name,
+                        mimeType: file.type || "image/png",
+                        base64,
+                    }),
+                });
+                if (!res.ok) {
+                    showToast("err", res.error || "上传参考图失败");
+                    return;
+                }
+                await loadWorkspace(activeProjectId, { autoStage: false });
+                setCanvasRevision((r) => r + 1);
+                showToast("ok", `已上传参考图替换角色「${name}」的该视角（保留为新版本）`);
+            } finally {
+                setBusyAction(null);
+            }
+        },
+        [activeProjectId, characterApiBase, loadWorkspace, showToast],
+    );
+
+    const handleSetCharacterMain = useCallback(
+        async (name: string, versionId: string, lock?: boolean) => {
+            if (!activeProjectId) return;
+            setBusyAction(`character:${name}`);
+            try {
+                const res = await studioFetch(
+                    `${characterApiBase(name)}/versions/${encodeURIComponent(versionId)}/main`,
+                    {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ lock: lock !== false }),
+                    },
+                );
+                if (!res.ok) {
+                    showToast("err", res.error || "设置主锚点失败");
+                    return;
+                }
+                await loadWorkspace(activeProjectId, { autoStage: false });
+                setCanvasRevision((r) => r + 1);
+                showToast("ok", `角色「${name}」已设为主锚点并锁版，引用它的分镜会显示引用版本`);
+            } finally {
+                setBusyAction(null);
+            }
+        },
+        [activeProjectId, characterApiBase, loadWorkspace, showToast],
+    );
+
+    const handleEliminateCharacterVersion = useCallback(
+        async (name: string, versionId: string) => {
+            if (!activeProjectId) return;
+            setBusyAction(`character:${name}`);
+            try {
+                const res = await studioFetch(
+                    `${characterApiBase(name)}/versions/${encodeURIComponent(versionId)}/eliminate`,
+                    { method: "POST" },
+                );
+                if (!res.ok) {
+                    showToast("err", res.error || "淘汰版本失败");
+                    return;
+                }
+                await loadWorkspace(activeProjectId, { autoStage: false });
+                showToast("ok", `角色「${name}」已淘汰该版本（保留记录，不再作为参考）`);
+            } finally {
+                setBusyAction(null);
+            }
+        },
+        [activeProjectId, characterApiBase, loadWorkspace, showToast],
+    );
+
+    const handleRestoreCharacterVersion = useCallback(
+        async (name: string, versionId: string) => {
+            if (!activeProjectId) return;
+            setBusyAction(`character:${name}`);
+            try {
+                const res = await studioFetch(
+                    `${characterApiBase(name)}/versions/${encodeURIComponent(versionId)}/restore`,
+                    { method: "POST" },
+                );
+                if (!res.ok) {
+                    showToast("err", res.error || "恢复版本失败");
+                    return;
+                }
+                await loadWorkspace(activeProjectId, { autoStage: false });
+                showToast("ok", `角色「${name}」已恢复该版本为待选`);
+            } finally {
+                setBusyAction(null);
+            }
+        },
+        [activeProjectId, characterApiBase, loadWorkspace, showToast],
+    );
+
     const handleSyncCanvas = useCallback(async () => {
         if (!activeProjectId) return;
         setBusyAction("sync_canvas");
@@ -1431,6 +1612,12 @@ export default function StudioHomePage() {
                         onSaveTtsVoice={handleSaveTtsVoice}
                         onSaveQcMaxRetries={handleSaveQcMaxRetries}
                         onGenerateNarration={handleGenerateNarration}
+                        onSaveCharacterProfile={handleSaveCharacterProfile}
+                        onGenerateCharacterViews={handleGenerateCharacterViews}
+                        onUploadCharacterView={handleUploadCharacterView}
+                        onSetCharacterMain={handleSetCharacterMain}
+                        onEliminateCharacterVersion={handleEliminateCharacterVersion}
+                        onRestoreCharacterVersion={handleRestoreCharacterVersion}
                     />
                 </main>
 

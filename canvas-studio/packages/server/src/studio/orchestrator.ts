@@ -12,6 +12,19 @@ import {
     shotOrderLabel,
 } from "./continuation.js";
 import { ShotQcService, type ShotQcRecord } from "./qc.js";
+import {
+    CASTING_ANGLES,
+    CharacterProfileError,
+    CharacterService,
+    buildCharacterProfileDraft,
+    formatCharacterProfileInline,
+    isProfileComplete,
+    missingProfileFieldLabels,
+    normalizeProfile,
+    type CharacterMemoryEntry,
+    type CharacterProfileFields,
+    type CharacterViewRef,
+} from "./characters.js";
 
 export interface ChainExecutionStep {
     shotId: string;
@@ -56,7 +69,20 @@ export interface PipelineScript {
 }
 
 export interface PipelineAssetPlan {
-    characters: Array<{ name: string; role: string; visualPrompt: string; assetId?: string; locked?: boolean }>;
+    characters: Array<{
+        name: string;
+        role: string;
+        visualPrompt: string;
+        assetId?: string;
+        locked?: boolean;
+        profile?: CharacterProfileFields;
+        profileConfirmed?: boolean;
+        profileLocked?: boolean;
+        profileDraft?: boolean;
+        mainAssetId?: string;
+        mainVersionId?: string;
+        views?: CharacterViewRef[];
+    }>;
     scenes: Array<{ name: string; lighting: string; visualPrompt: string; assetId?: string }>;
     props: Array<{ name: string; visualPrompt: string; assetId?: string }>;
 }
@@ -198,7 +224,7 @@ export class AgentOrchestratorService {
         title: string,
         episodeNumber: number,
         shotCount: number,
-        existingChars?: Array<{ name: string; description: string; assetId?: string; locked?: boolean }>,
+        existingChars?: CharacterMemoryEntry[],
         existingScenes?: Array<{ name: string; description: string; assetId?: string }>,
         prevEpisodeSummary?: string,
     ): { script: PipelineScript; assetPlan: PipelineAssetPlan; shotSpecs: Array<{ scene: number; shot: number; title: string; camera: string; dialogue: string; prompt: string; durationSec: number }> } {
@@ -238,21 +264,38 @@ export class AgentOrchestratorService {
                 existingChars && existingChars.length > 0
                     ? existingChars.map((c, idx) => ({
                           name: c.name,
-                          role: idx === 0 ? "主角" : "关键对手",
-                          visualPrompt: c.description,
-                          assetId: c.assetId,
+                          role: c.role ?? (idx === 0 ? "主角" : "关键对手"),
+                          visualPrompt: c.description || (c.profile ? formatCharacterProfileInline(c.profile) : `待补全结构化设定卡：${c.name}`),
+                          assetId: c.mainAssetId ?? c.assetId,
+                          mainAssetId: c.mainAssetId ?? c.assetId,
                           locked: c.locked,
+                          profile: c.profile ? normalizeProfile(c.profile) : buildCharacterProfileDraft(c.name, c.role ?? (idx === 0 ? "主角" : "关键对手")),
+                          profileConfirmed: Boolean(c.profileConfirmed),
+                          profileLocked: Boolean(c.profileLocked),
+                          profileDraft: !c.profileConfirmed,
+                          views: c.views ?? [],
                       }))
                     : [
                           {
                               name: leadName,
                               role: "主角",
-                              visualPrompt: `电影级角色三视图定妆照，${leadName}，26岁东亚女性，利落深灰风衣，微湿黑发，冷静锐利眼神，自然皮肤质感，围绕「${cleanIdea}」设定`,
+                              // 不再用泛化定妆描述盲生：先给结构化草稿，由用户补全并确认设定卡后再生成三视图定妆
+                              visualPrompt: "待补全结构化设定卡（请补全 8 项设定并确认后再生图）",
+                              profile: buildCharacterProfileDraft(leadName, "主角"),
+                              profileConfirmed: false,
+                              profileLocked: false,
+                              profileDraft: true,
+                              views: [],
                           },
                           {
                               name: coLeadName,
                               role: "神秘关键人物",
-                              visualPrompt: `电影级角色定妆照，${coLeadName}，29岁东亚男性，黑色高领针织与旧皮夹克，轮廓冷峻，侧逆光轮廓清晰`,
+                              visualPrompt: "待补全结构化设定卡（请补全 8 项设定并确认后再生图）",
+                              profile: buildCharacterProfileDraft(coLeadName, "神秘关键人物"),
+                              profileConfirmed: false,
+                              profileLocked: false,
+                              profileDraft: true,
+                              views: [],
                           },
                       ],
             scenes:
@@ -420,6 +463,42 @@ export class AgentOrchestratorService {
                 now,
             );
 
+        // 把新一集的角色/场景并入项目记忆：新角色带结构化设定卡草稿（未确认），已有角色保留原设定卡
+        const freshProject = this.storyboard.getProject(project.id)!;
+        const mergedChars: CharacterMemoryEntry[] = [...freshProject.memory.characters];
+        for (const c of assetPlan.characters) {
+            const idx = mergedChars.findIndex((m) => m.name === c.name);
+            if (idx >= 0) {
+                const prev = mergedChars[idx];
+                const profile = prev.profile && Object.values(normalizeProfile(prev.profile)).some((v) => v.trim()) ? normalizeProfile(prev.profile) : c.profile;
+                mergedChars[idx] = {
+                    ...prev,
+                    role: prev.role ?? c.role,
+                    profile,
+                    profileConfirmed: Boolean(prev.profileConfirmed || prev.profileLocked),
+                    profileLocked: Boolean(prev.profileLocked),
+                    profileDraft: prev.profileConfirmed || prev.profileLocked ? false : true,
+                    views: prev.views ?? [],
+                };
+            } else {
+                mergedChars.push({
+                    name: c.name,
+                    role: c.role,
+                    description: "",
+                    profile: c.profile,
+                    profileConfirmed: false,
+                    profileLocked: false,
+                    profileDraft: true,
+                    views: [],
+                });
+            }
+        }
+        const mergedScenes = [...freshProject.memory.scenes];
+        for (const s of assetPlan.scenes) {
+            if (!mergedScenes.some((m) => m.name === s.name)) mergedScenes.push({ name: s.name, description: s.visualPrompt, assetId: s.assetId });
+        }
+        this.storyboard.updateProjectMemory(project.id, { characters: mergedChars, scenes: mergedScenes });
+
         return { pipeline: this.getPipeline(pipelineId)!, shots: createdShots };
     }
 
@@ -443,14 +522,48 @@ export class AgentOrchestratorService {
             pipeline.gates.castingLocked = parsed.approved;
             pipeline.gates.castingLockedAt = parsed.approved ? now : undefined;
             if (parsed.approved && pipeline.assetPlan) {
-                // 自动锁定所有已生成的角色定妆照版本并绑定到全部分镜
+                const characterService = new CharacterService(this.storage, this.assets, this.providers, this.storyboard);
+                const project = this.storyboard.getProject(pipeline.projectId);
+                if (!project) throw new Error("PROJECT_NOT_FOUND");
+                // 闸门 2：每个角色都必须先补全并确认结构化设定卡，否则不允许锁版（避免泛化盲生/换脸漂移）
+                const notReady: string[] = [];
+                for (const char of pipeline.assetPlan.characters) {
+                    const mem = project.memory.characters.find((m) => m.name === char.name);
+                    const profile = normalizeProfile(mem?.profile ?? char.profile);
+                    const confirmed = Boolean(mem?.profileConfirmed || mem?.profileLocked || char.profileConfirmed || char.profileLocked);
+                    const missing = missingProfileFieldLabels(profile);
+                    if (!confirmed || missing.length > 0 || !isProfileComplete(profile)) notReady.push(char.name);
+                }
+                if (notReady.length > 0) {
+                    throw new CharacterProfileError(
+                        "PROFILE_NOT_CONFIRMED",
+                        `以下角色的结构化设定卡尚未补全/确认：${notReady.join("、")}。请先在阶段 2 角色定妆区补全并确认设定卡，再执行定妆锁版。`,
+                        { characters: notReady },
+                    );
+                }
+                // 自动锁定所有已生成的角色定妆主锚点并绑定到全部分镜
                 const lockedCharIds: string[] = [];
                 for (const char of pipeline.assetPlan.characters) {
-                    if (char.assetId) {
-                        this.assets.lockVersion(char.assetId);
+                    const mem = project.memory.characters.find((m) => m.name === char.name);
+                    const profile = normalizeProfile(mem?.profile ?? char.profile);
+                    if (!mem) characterService.ensureDraftProfile(pipeline.projectId, char.name, char.role);
+                    if (!mem?.profileConfirmed && !mem?.profileLocked) {
+                        await characterService.updateProfile(pipeline.projectId, char.name, { profile, confirm: true });
+                    }
+                    const mainAssetId = mem?.mainAssetId ?? char.mainAssetId ?? char.assetId ?? mem?.assetId ?? null;
+                    if (mainAssetId) {
+                        const locked = characterService.lockMain(pipeline.projectId, char.name, mainAssetId);
+                        char.assetId = locked.mainAssetId ?? locked.assetId ?? mainAssetId;
+                        char.mainAssetId = char.assetId;
                         char.locked = true;
+                        char.views = locked.views ?? char.views ?? [];
                         lockedCharIds.push(char.assetId);
                     }
+                    char.profile = profile;
+                    char.profileConfirmed = true;
+                    char.profileLocked = true;
+                    char.profileDraft = false;
+                    char.visualPrompt = formatCharacterProfileInline(profile);
                 }
                 const sceneAssetId = pipeline.assetPlan.scenes[0]?.assetId ?? null;
                 const shots = this.storyboard.listShots(pipeline.projectId).filter((s) => s.episode === pipeline.episodeNumber);
@@ -461,13 +574,28 @@ export class AgentOrchestratorService {
                         sceneAssetId: sceneAssetId ?? shot.sceneAssetId,
                     });
                 }
+                const latest = this.storyboard.getProject(pipeline.projectId)!;
                 this.storyboard.updateProjectMemory(pipeline.projectId, {
-                    characters: pipeline.assetPlan.characters.map((c) => ({
-                        name: c.name,
-                        description: c.visualPrompt,
-                        assetId: c.assetId,
-                        locked: Boolean(c.locked),
-                    })),
+                    characters: pipeline.assetPlan.characters.map((c) => {
+                        const prev = latest.memory.characters.find((m) => m.name === c.name);
+                        const profile = normalizeProfile(prev?.profile ?? c.profile);
+                        return {
+                            ...prev,
+                            name: c.name,
+                            role: c.role ?? prev?.role,
+                            description: formatCharacterProfileInline(profile),
+                            assetId: c.assetId ?? prev?.assetId,
+                            mainAssetId: c.mainAssetId ?? c.assetId ?? prev?.mainAssetId,
+                            locked: Boolean(c.locked),
+                            profile,
+                            profileConfirmed: true,
+                            profileConfirmedAt: prev?.profileConfirmedAt ?? now,
+                            profileLocked: true,
+                            profileLockedAt: prev?.profileLockedAt ?? now,
+                            profileDraft: false,
+                            views: c.views ?? prev?.views ?? [],
+                        } satisfies CharacterMemoryEntry;
+                    }),
                     scenes: pipeline.assetPlan.scenes.map((s) => ({
                         name: s.name,
                         description: s.visualPrompt,
@@ -506,39 +634,46 @@ export class AgentOrchestratorService {
         }
 
         const tasks: GenerationTaskRecord[] = [];
+        const characterService = new CharacterService(this.storage, this.assets, this.providers, this.storyboard);
         for (let i = 0; i < pipeline.assetPlan.characters.length; i += 1) {
             const char = pipeline.assetPlan.characters[i];
             if (char.assetId && char.locked) continue;
-            const { task } = await this.providers.submitTask(
-                {
-                    idempotencyKey: `pipe:${pipeline.id}:cast:char:${i}`,
-                    projectId: pipeline.projectId,
-                    canvasProjectId: pipeline.canvasProjectId,
-                    kind: "image",
-                    prompt: char.visualPrompt,
-                    params: { aspectRatio: "3:4", n: 1 },
-                    onBinaryOutput: async (items) => {
-                        const ids: string[] = [];
-                        for (const item of items) {
-                            const saved = await this.assets.saveAssetFromBuffer(item.buffer, item.mimeType, {
-                                category: "character",
-                                name: char.name,
-                                tags: [char.role, `第${pipeline.episodeNumber}集`, "定妆"],
-                                prompt: item.prompt,
-                                sourceTaskId: item.taskId,
-                                licenseStatus: "self_owned",
-                                sourceNote: `由流水线 ${pipeline.id} 生成的角色定妆照`,
-                            });
-                            ids.push(saved.id);
-                            char.assetId = saved.id;
-                        }
-                        return ids;
-                    },
-                },
-                { sync: true },
-            );
-            tasks.push(task);
-            if (!pipeline.taskIds.includes(task.id)) pipeline.taskIds.push(task.id);
+            const project = this.storyboard.getProject(pipeline.projectId);
+            if (!project) throw new Error("PROJECT_NOT_FOUND");
+            const mem = project.memory.characters.find((m) => m.name === char.name);
+            const profile = normalizeProfile(mem?.profile ?? char.profile);
+            const confirmed = Boolean(mem?.profileConfirmed || mem?.profileLocked || char.profileConfirmed || char.profileLocked);
+            const missing = missingProfileFieldLabels(profile);
+            if (!confirmed || missing.length > 0) {
+                throw new CharacterProfileError(
+                    "PROFILE_NOT_CONFIRMED",
+                    missing.length > 0
+                        ? `角色「${char.name}」的结构化设定卡还有 ${missing.length} 项待补全（${missing.join("、")}），请补全并确认后再生成三视图定妆，系统不会用泛化描述盲生。`
+                        : `角色「${char.name}」的结构化设定卡尚未确认，请先确认后再生成三视图定妆。`,
+                    { characterName: char.name, missingFields: missing },
+                );
+            }
+            if (!mem) characterService.ensureDraftProfile(pipeline.projectId, char.name, char.role);
+            if (!mem?.profileConfirmed && !mem?.profileLocked) {
+                await characterService.updateProfile(pipeline.projectId, char.name, { profile, confirm: true });
+            }
+            // 每个角色生成三视图定妆（正面 / 侧面 / 四分之三侧面），每次生成都保留版本历史
+            const generated = await characterService.generateViews(pipeline.projectId, char.name, { angles: [...CASTING_ANGLES] });
+            for (const task of generated.tasks) {
+                tasks.push(task);
+                if (!pipeline.taskIds.includes(task.id)) pipeline.taskIds.push(task.id);
+            }
+            const updated = characterService.listCharacters(pipeline.projectId).find((c) => c.name === char.name);
+            char.assetId = updated?.mainAssetId ?? updated?.assetId ?? char.assetId;
+            char.mainAssetId = char.assetId;
+            char.mainVersionId = updated?.mainVersionId;
+            char.locked = Boolean(updated?.locked);
+            char.views = updated?.views ?? [];
+            char.profile = updated?.profile ?? profile;
+            char.profileConfirmed = Boolean(updated?.profileConfirmed);
+            char.profileLocked = Boolean(updated?.profileLocked);
+            char.profileDraft = false;
+            char.visualPrompt = updated?.description || formatCharacterProfileInline(profile);
         }
 
         for (let i = 0; i < pipeline.assetPlan.scenes.length; i += 1) {
@@ -591,8 +726,9 @@ export class AgentOrchestratorService {
 
         const shots = this.storyboard.listShots(pipeline.projectId).filter((s) => s.episode === pipeline.episodeNumber);
         const tasks: GenerationTaskRecord[] = [];
+        const refCtx = this.storyboard.buildReferenceContext(pipeline.projectId);
         for (const shot of shots) {
-            const plan = buildLockedRegeneratePlan(shot, "image");
+            const plan = buildLockedRegeneratePlan(shot, "image", undefined, refCtx);
             const refIds = plan.referenceAssetIds;
             const { task } = await this.providers.submitTask(
                 {
@@ -602,7 +738,7 @@ export class AgentOrchestratorService {
                     nodeId: shot.canvasNodeId,
                     shotId: shot.id,
                     kind: "image",
-                    prompt: shot.prompt,
+                    prompt: plan.prompt,
                     params: plan.params,
                     referenceAssetIds: refIds,
                     resolveReferences: (ids) => this.assets.loadReferenceImages(ids),

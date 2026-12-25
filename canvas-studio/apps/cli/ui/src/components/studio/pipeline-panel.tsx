@@ -30,6 +30,7 @@ import {
 import { formatBytes } from "../../lib/studio-api";
 import type {
     CenterViewMode,
+    CharacterMemoryEntry,
     ExportJobItem,
     PipelineGates,
     StageIndex,
@@ -38,7 +39,7 @@ import type {
     StudioAsset,
     WorkspaceSnapshot,
 } from "./types";
-
+import { CharacterCastingPanel, type CastingAngle, type CharacterProfilePatch } from "./character-casting-panel";
 interface StudioPipelinePanelProps {
     centerMode: CenterViewMode;
     onChangeCenterMode: (mode: CenterViewMode) => void;
@@ -66,6 +67,12 @@ interface StudioPipelinePanelProps {
     onSaveTtsVoice?: (ttsVoice: string, characterVoices?: Array<{ name: string; voice: string }>) => Promise<void>;
     onSaveQcMaxRetries?: (maxRetries: number) => Promise<void>;
     onGenerateNarration?: (shotId: string) => Promise<void>;
+    onSaveCharacterProfile?: (name: string, patch: CharacterProfilePatch) => Promise<void>;
+    onGenerateCharacterViews?: (name: string, angles?: CastingAngle[]) => Promise<void>;
+    onUploadCharacterView?: (name: string, angle: CastingAngle, file: File) => Promise<void>;
+    onSetCharacterMain?: (name: string, versionId: string, lock?: boolean) => Promise<void>;
+    onEliminateCharacterVersion?: (name: string, versionId: string) => Promise<void>;
+    onRestoreCharacterVersion?: (name: string, versionId: string) => Promise<void>;
 }
 
 const CONTINUATION_MODE_LABEL: Record<string, string> = {
@@ -201,6 +208,12 @@ export function StudioPipelinePanel({
     onSaveTtsVoice,
     onSaveQcMaxRetries,
     onGenerateNarration,
+    onSaveCharacterProfile,
+    onGenerateCharacterViews,
+    onUploadCharacterView,
+    onSetCharacterMain,
+    onEliminateCharacterVersion,
+    onRestoreCharacterVersion,
 }: StudioPipelinePanelProps) {
     const [editingShotId, setEditingShotId] = useState<string | null>(null);
     const [draftShot, setDraftShot] = useState<{
@@ -363,13 +376,30 @@ export function StudioPipelinePanel({
 
     const { project, pipeline, shots, exports: exportsList } = workspace;
     const gates = pipeline?.gates;
-    const castingChars = pipeline?.assetPlan?.characters ?? project.memory.characters.map((c) => ({
-        name: c.name,
-        role: "项目角色",
-        visualPrompt: c.description,
-        assetId: c.assetId,
-        locked: c.locked,
-    }));
+    const planChars = pipeline?.assetPlan?.characters ?? [];
+    const planCharByName = new Map(planChars.map((c) => [c.name, c]));
+    // 角色以项目记忆（含结构化设定卡 / 三视图 / 主锚点 / 版本）为准，缺失时回退到阶段 2 资产计划
+    const castingCharacters: CharacterMemoryEntry[] =
+        project.memory.characters.length > 0
+            ? project.memory.characters.map((c) => ({
+                  ...c,
+                  role: c.role || planCharByName.get(c.name)?.role || "项目角色",
+              }))
+            : planChars.map((c) => ({
+                  name: c.name,
+                  description: c.visualPrompt ?? "",
+                  role: c.role,
+                  assetId: c.assetId,
+                  mainAssetId: c.mainAssetId,
+                  locked: c.locked,
+                  profile: c.profile,
+                  profileConfirmed: c.profileConfirmed,
+                  profileLocked: c.profileLocked,
+                  profileDraft: c.profileDraft,
+                  mainVersionId: c.mainVersionId,
+                  views: c.views,
+              }));
+    const characterVersions = workspace.characterVersions ?? [];
     const castingScenes = pipeline?.assetPlan?.scenes ?? project.memory.scenes.map((s) => ({
         name: s.name,
         lighting: "电影光影",
@@ -526,7 +556,20 @@ export function StudioPipelinePanel({
                                     </span>
                                 </div>
                                 <div className="text-xs text-slate-500 mt-0.5">
-                                    锁定后的角色定妆照会自动以 @Image1 顺序绑定到后续每一条分镜，避免换脸漂移。
+                                    先补全并确认结构化设定卡 → 生成三视图定妆 → 选一张为主锚点并锁版；锁定后所有分镜/重绘重抽/续集链原样引用设定卡，不再用兜底泛化描述。
+                                </div>
+                                <div className="mt-1.5 inline-flex flex-wrap items-center gap-1 text-[10px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
+                                    <span className="font-medium text-slate-700">全项目统一参考顺序</span>
+                                    <span className="rounded bg-amber-100 text-amber-800 px-1 py-0.5">角色主锚点（按项目角色顺序）</span>
+                                    <span className="text-slate-400">→</span>
+                                    <span className="rounded bg-sky-100 text-sky-700 px-1 py-0.5">角色多视角参考</span>
+                                    <span className="text-slate-400">→</span>
+                                    <span className="rounded bg-emerald-100 text-emerald-700 px-1 py-0.5">场景</span>
+                                    <span className="text-slate-400">→</span>
+                                    <span className="rounded bg-violet-100 text-violet-700 px-1 py-0.5">首帧</span>
+                                    <span className="text-slate-400">→</span>
+                                    <span className="rounded bg-rose-100 text-rose-700 px-1 py-0.5">尾帧</span>
+                                    <span className="text-slate-400">（批量生成 / 单镜重抽 / 提示词套用 / 续集链 / @ImageN 同一排序函数）</span>
                                 </div>
                             </div>
                             <div className="flex items-center gap-2">
@@ -563,62 +606,24 @@ export function StudioPipelinePanel({
                             </div>
                         </div>
 
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                            {castingChars.map((ch, idx) => {
-                                const asset = ch.assetId ? assetMap.get(ch.assetId) : undefined;
-                                return (
-                                    <div
-                                        key={`${ch.name}-${idx}`}
-                                        className={`rounded-xl border p-3 flex gap-3 ${
-                                            asset?.locked || ch.locked
-                                                ? "border-emerald-200 bg-emerald-50/30"
-                                                : "border-slate-200 bg-slate-50/40"
-                                        }`}
-                                    >
-                                        <div className="w-20 h-24 rounded-lg bg-slate-200/80 overflow-hidden shrink-0 flex items-center justify-center">
-                                            {asset ? (
-                                                <img src={asset.url} alt={ch.name} className="w-full h-full object-cover" />
-                                            ) : (
-                                                <UserCheck className="h-6 w-6 text-slate-400" />
-                                            )}
-                                        </div>
-                                        <div className="min-w-0 flex-1 flex flex-col justify-between">
-                                            <div>
-                                                <div className="flex items-center justify-between gap-2">
-                                                    <span className="text-xs font-semibold text-slate-900 truncate">
-                                                        {ch.name}
-                                                    </span>
-                                                    <span
-                                                        className={`text-[10px] px-1.5 py-0.5 rounded-full ${
-                                                            asset?.locked || ch.locked
-                                                                ? "bg-emerald-100 text-emerald-700"
-                                                                : "bg-slate-200/70 text-slate-600"
-                                                        }`}
-                                                    >
-                                                        {asset?.locked || ch.locked ? "已锁版" : ch.role}
-                                                    </span>
-                                                </div>
-                                                <p className="text-[11px] text-slate-500 line-clamp-2 mt-1 leading-relaxed">
-                                                    {ch.visualPrompt}
-                                                </p>
-                                            </div>
-                                            {asset && (
-                                                <div className="pt-1.5">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => void onToggleAssetLock(asset)}
-                                                        className="h-6 px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-[10px] font-medium text-slate-700 inline-flex items-center gap-1"
-                                                    >
-                                                        {asset.locked ? <Unlock className="h-3 w-3" /> : <Lock className="h-3 w-3" />}
-                                                        <span>{asset.locked ? "解除锁定" : "锁定此版本"}</span>
-                                                    </button>
-                                                </div>
-                                            )}
-                                        </div>
-                                    </div>
-                                );
-                            })}
-                        </div>
+                        {onSaveCharacterProfile && onGenerateCharacterViews && onUploadCharacterView && onSetCharacterMain && onEliminateCharacterVersion && onRestoreCharacterVersion ? (
+                            <CharacterCastingPanel
+                                characters={castingCharacters}
+                                versions={characterVersions}
+                                assetMap={assetMap}
+                                busyAction={busyAction}
+                                onSaveProfile={onSaveCharacterProfile}
+                                onGenerateViews={onGenerateCharacterViews}
+                                onUploadView={onUploadCharacterView}
+                                onSetMain={onSetCharacterMain}
+                                onEliminate={onEliminateCharacterVersion}
+                                onRestore={onRestoreCharacterVersion}
+                            />
+                        ) : (
+                            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/60 p-4 text-xs text-slate-500">
+                                角色定妆面板未接入：请刷新页面重试。
+                            </div>
+                        )}
 
                         {castingScenes.length > 0 && (
                             <div className="pt-1 space-y-2">
@@ -1091,6 +1096,28 @@ export function StudioPipelinePanel({
                                                         {shot.sceneAssetId && <span>场景</span>}
                                                         {shot.imageAssetId && <span>首帧</span>}
                                                         {shot.lastFrameAssetId && <span>尾帧</span>}
+                                                    </div>
+                                                )}
+                                                {(workspace.shotCharacterVersions?.[shot.id] ?? []).length > 0 && (
+                                                    <div
+                                                        className="flex flex-wrap items-center gap-1 text-[9px]"
+                                                        title="锁版后引用它的分镜显示引用版本：@ImageN 与统一参考顺序中的角色主锚点一一对应"
+                                                    >
+                                                        <span className="rounded border border-emerald-200 bg-emerald-50 px-1 py-0.5 text-emerald-700">
+                                                            引用版本
+                                                        </span>
+                                                        {(workspace.shotCharacterVersions?.[shot.id] ?? []).map((ref, refIdx) => (
+                                                            <span
+                                                                key={`${ref.versionId}-${refIdx}`}
+                                                                className={`rounded border px-1 py-0.5 ${
+                                                                    ref.status === "locked"
+                                                                        ? "border-emerald-200 bg-emerald-50/70 text-emerald-700"
+                                                                        : "border-slate-200 bg-slate-50 text-slate-600"
+                                                                }`}
+                                                            >
+                                                                @Image{refIdx + 1} {ref.label}
+                                                            </span>
+                                                        ))}
                                                     </div>
                                                 )}
                                             </div>

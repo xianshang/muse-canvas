@@ -30,6 +30,15 @@ import {
     type IntakeMode,
 } from "../studio/intake.js";
 import { checkFfmpegHealth } from "../video/ffmpeg.js";
+import {
+    CharacterProfileError,
+    CharacterService,
+    buildCharacterProfileDraft,
+    describeShotCharacterVersions,
+    generateCharacterViewsSchema,
+    updateCharacterProfileSchema,
+    uploadCharacterViewSchema,
+} from "../studio/characters.js";
 
 export interface StudioServices {
     storage: FsStorage;
@@ -55,6 +64,19 @@ function handleStudioError(res: Response, error: unknown) {
         return void res.status(409).json({
             ok: false,
             error: { code: "GATE_BLOCKED", gate: error.gate, message: error.message },
+        });
+    }
+    if (error instanceof CharacterProfileError) {
+        const notFound = error.code === "PROJECT_NOT_FOUND" || error.code === "CHARACTER_NOT_FOUND" || error.code === "VERSION_NOT_FOUND";
+        return void res.status(notFound ? 404 : 409).json({
+            ok: false,
+            error: {
+                code: error.code,
+                message: error.message,
+                ...(error.extra?.characterName ? { characterName: error.extra.characterName } : {}),
+                ...(error.extra?.missingFields ? { missingFields: error.extra.missingFields } : {}),
+                ...(error.extra?.characters ? { characters: error.extra.characters } : {}),
+            },
         });
     }
     if (error instanceof ContinuationBlockedError) {
@@ -122,6 +144,7 @@ export function mountStudio(app: Express, services: StudioServices) {
     const intake = new StudioIntakeService(storage, assets, storyboard, orchestrator, audio);
     const continuation = new ContinuationService(storage, assets, storyboard);
     const qc = new ShotQcService(storage, assets, storyboard);
+    const characters = new CharacterService(storage, assets, providers, storyboard);
 
     const readStreamLimited = async (req: express.Request, maxBytes: number): Promise<Buffer> => {
         const chunks: Buffer[] = [];
@@ -242,9 +265,19 @@ export function mountStudio(app: Express, services: StudioServices) {
             const allAssets = assets.listAssets();
             const projectAssetIds = new Set<string>();
             for (const c of project.memory.characters) if (c.assetId) projectAssetIds.add(c.assetId);
+            for (const c of project.memory.characters) {
+                if (c.mainAssetId) projectAssetIds.add(c.mainAssetId);
+                for (const v of c.views ?? []) if (v.assetId) projectAssetIds.add(v.assetId);
+            }
             for (const s of project.memory.scenes) if (s.assetId) projectAssetIds.add(s.assetId);
             for (const c of pipeline?.assetPlan?.characters ?? []) if (c.assetId) projectAssetIds.add(c.assetId);
+            for (const c of pipeline?.assetPlan?.characters ?? []) {
+                if (c.mainAssetId) projectAssetIds.add(c.mainAssetId);
+                for (const v of c.views ?? []) if (v.assetId) projectAssetIds.add(v.assetId);
+            }
             for (const s of pipeline?.assetPlan?.scenes ?? []) if (s.assetId) projectAssetIds.add(s.assetId);
+            const characterVersions = characters.listProjectVersions(project.id);
+            for (const v of characterVersions) projectAssetIds.add(v.assetId);
             for (const sh of shots) {
                 for (const id of sh.characterAssetIds) projectAssetIds.add(id);
                 if (sh.sceneAssetId) projectAssetIds.add(sh.sceneAssetId);
@@ -294,7 +327,120 @@ export function mountStudio(app: Express, services: StudioServices) {
                 exports: exportsList,
                 qcRecords: qc.listProjectRecords(project.id),
                 videoChain: await continuation.buildChainStatus(project.id),
+                characterVersions,
+                shotCharacterVersions: Object.fromEntries(
+                    shots.map((sh) => [sh.id, describeShotCharacterVersions(sh, characterVersions)]),
+                ),
             });
+        } catch (error) {
+            handleStudioError(res, error);
+        }
+    });
+
+    // ─── 角色设定卡 / 三视图定妆 / 抽卡版本管理 ─────────────────────────────────
+    app.get("/api/studio/projects/:projectId/characters", async (req, res) => {
+        try {
+            const project = storyboard.getProject(req.params.projectId);
+            if (!project) return void res.status(404).json({ ok: false, error: { code: "PROJECT_NOT_FOUND", message: "项目不存在" } });
+            res.json({
+                ok: true,
+                characters: characters.listCharacters(project.id),
+                versions: characters.listProjectVersions(project.id),
+            });
+        } catch (error) {
+            handleStudioError(res, error);
+        }
+    });
+
+    app.patch("/api/studio/projects/:projectId/characters/:name", jsonParser, async (req, res) => {
+        try {
+            const project = storyboard.getProject(req.params.projectId);
+            if (!project) return void res.status(404).json({ ok: false, error: { code: "PROJECT_NOT_FOUND", message: "项目不存在" } });
+            const result = await characters.updateProfile(project.id, req.params.name, updateCharacterProfileSchema.parse(req.body ?? {}));
+            res.json({
+                ok: true,
+                project: storyboard.getProject(project.id),
+                character: result.character,
+                missingFields: result.missingFields,
+                versions: characters.listProjectVersions(project.id, req.params.name),
+            });
+        } catch (error) {
+            handleStudioError(res, error);
+        }
+    });
+
+    app.post("/api/studio/projects/:projectId/characters/:name/views", jsonParser, async (req, res) => {
+        try {
+            const project = storyboard.getProject(req.params.projectId);
+            if (!project) return void res.status(404).json({ ok: false, error: { code: "PROJECT_NOT_FOUND", message: "项目不存在" } });
+            const parsed = generateCharacterViewsSchema.parse(req.body ?? {});
+            const result = await characters.generateViews(project.id, req.params.name, parsed);
+            res.json({
+                ok: true,
+                project: storyboard.getProject(project.id),
+                character: result.character,
+                versions: result.versions,
+                createdVersionIds: result.createdVersionIds,
+                tasks: result.tasks,
+            });
+        } catch (error) {
+            handleStudioError(res, error);
+        }
+    });
+
+    app.post("/api/studio/projects/:projectId/characters/:name/views/upload", jsonParser, async (req, res) => {
+        try {
+            const project = storyboard.getProject(req.params.projectId);
+            if (!project) return void res.status(404).json({ ok: false, error: { code: "PROJECT_NOT_FOUND", message: "项目不存在" } });
+            const result = await characters.uploadView(project.id, req.params.name, uploadCharacterViewSchema.parse(req.body ?? {}));
+            res.status(201).json({
+                ok: true,
+                project: storyboard.getProject(project.id),
+                character: result.character,
+                version: result.version,
+                versions: result.versions,
+            });
+        } catch (error) {
+            handleStudioError(res, error);
+        }
+    });
+
+    app.post("/api/studio/projects/:projectId/characters/:name/versions/:versionId/main", jsonParser, async (req, res) => {
+        try {
+            const project = storyboard.getProject(req.params.projectId);
+            if (!project) return void res.status(404).json({ ok: false, error: { code: "PROJECT_NOT_FOUND", message: "项目不存在" } });
+            const parsed = z.object({ lock: z.boolean().optional() }).parse(req.body ?? {});
+            const result = await characters.setMainVersion(project.id, req.params.name, req.params.versionId, { lock: parsed.lock });
+            res.json({
+                ok: true,
+                project: storyboard.getProject(project.id),
+                character: result.character,
+                version: result.version,
+                versions: result.versions,
+                shots: storyboard.listShots(project.id),
+            });
+        } catch (error) {
+            handleStudioError(res, error);
+        }
+    });
+
+    app.post("/api/studio/projects/:projectId/characters/:name/versions/:versionId/eliminate", async (req, res) => {
+        try {
+            const project = storyboard.getProject(req.params.projectId);
+            if (!project) return void res.status(404).json({ ok: false, error: { code: "PROJECT_NOT_FOUND", message: "项目不存在" } });
+            const result = await characters.eliminateVersion(project.id, req.params.name, req.params.versionId);
+            res.json({ ok: true, character: result.character, version: result.version, versions: result.versions });
+        } catch (error) {
+            handleStudioError(res, error);
+        }
+    });
+
+    app.post("/api/studio/projects/:projectId/characters/:name/versions/:versionId/restore", async (req, res) => {
+        try {
+            const project = storyboard.getProject(req.params.projectId);
+            if (!project) return void res.status(404).json({ ok: false, error: { code: "PROJECT_NOT_FOUND", message: "项目不存在" } });
+            const result = await characters.restoreVersion(project.id, req.params.name, req.params.versionId);
+            res.json({ ok: true, character: result.character, version: result.version, versions: result.versions });
         } catch (error) {
             handleStudioError(res, error);
         }
@@ -323,7 +469,7 @@ export function mountStudio(app: Express, services: StudioServices) {
                 plan = prepared.plan;
                 contInfo = prepared.continuation;
             } else {
-                plan = buildLockedRegeneratePlan(shot, kind, videoMode as ShotVideoMode | undefined);
+                plan = buildLockedRegeneratePlan(shot, kind, videoMode as ShotVideoMode | undefined, storyboard.buildReferenceContext(project.id));
             }
             const refIds = plan.referenceAssetIds;
 
@@ -406,6 +552,10 @@ export function mountStudio(app: Express, services: StudioServices) {
                 lockedReferences: plan.lockedReferences,
                 qc: qcRecord,
                 continuation: contInfo,
+                characterVersionRefs: describeShotCharacterVersions(
+                    storyboard.getShot(shot.id) ?? shot,
+                    characters.listProjectVersions(project.id),
+                ),
             });
         } catch (error) {
             handleStudioError(res, error);
@@ -433,9 +583,22 @@ export function mountStudio(app: Express, services: StudioServices) {
                 const existing = chars.find((c) => c.assetId === asset.id || c.name === asset.name);
                 if (existing) {
                     existing.assetId = asset.id;
+                    existing.mainAssetId = asset.id;
                     existing.locked = asset.locked;
                 } else {
-                    chars.push({ name: asset.name, description: asset.prompt || `复用角色定妆：${asset.name}`, assetId: asset.id, locked: asset.locked });
+                    chars.push({
+                        name: asset.name,
+                        role: "复用定妆",
+                        description: asset.prompt || `复用角色定妆：${asset.name}`,
+                        assetId: asset.id,
+                        mainAssetId: asset.id,
+                        locked: asset.locked,
+                        profile: buildCharacterProfileDraft(asset.name, "复用定妆"),
+                        profileConfirmed: false,
+                        profileLocked: false,
+                        profileDraft: true,
+                        views: [],
+                    });
                 }
                 storyboard.updateProjectMemory(project.id, { characters: chars });
                 const targetShots = parsed.shotId ? shots.filter((s) => s.id === parsed.shotId) : shots;
@@ -1314,7 +1477,7 @@ export function mountStudio(app: Express, services: StudioServices) {
                 });
             }
             const assetNames = new Map(assets.listAssets().map((a) => [a.id, a.name]));
-            const mapping = mapPromptToShot(item.promptText, shot, kind, assetNames);
+            const mapping = mapPromptToShot(item.promptText, shot, kind, assetNames, storyboard.buildReferenceContext(project.id));
             const updated = await storyboard.updateShotPrompt(shot.id, mapping.prompt);
             res.json({
                 ok: true,

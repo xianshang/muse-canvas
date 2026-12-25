@@ -32,14 +32,21 @@ test("固定参考重抽计划：锁定角色/场景/首尾帧顺序与提示词
     assert.equal(videoPlan.prompt, baseShot.prompt);
     assert.equal(videoPlan.aspectRatio, "16:9");
     assert.equal(videoPlan.durationSec, 9);
-    assert.deepEqual(videoPlan.referenceAssetIds, ["first-1", "last-1", "char-1", "char-2", "scene-1"]);
+    // 全项目统一参考顺序：角色主锚点 → 角色多视角参考 → 场景 → 首帧 → 尾帧
+    assert.deepEqual(videoPlan.referenceAssetIds, ["char-1", "char-2", "scene-1", "first-1", "last-1"]);
     assert.equal(videoPlan.params.seconds, 9);
     assert.equal(videoPlan.params.aspectRatio, "16:9");
     assert.equal(videoPlan.params.useLastFrame, true);
     assert.equal(videoPlan.params.videoMode, "extend");
+    assert.equal(videoPlan.params.firstFrameAssetId, "first-1");
+    assert.equal(videoPlan.params.lastFrameAssetId, "last-1");
     assert.equal(videoPlan.lockedReferences.firstFrameAssetId, "first-1");
     assert.equal(videoPlan.lockedReferences.lastFrameAssetId, "last-1");
     assert.deepEqual(videoPlan.lockedReferences.referenceAssetIds, videoPlan.referenceAssetIds);
+    assert.deepEqual(
+        videoPlan.lockedReferences.referenceOrder.map((r) => `${r.role}:${r.assetId}`),
+        ["character_main:char-1", "character_main:char-2", "scene:scene-1", "first_frame:first-1", "last_frame:last-1"],
+    );
     assert.match(videoPlan.lockedReferences.note, /不承诺 seed 确定性/);
 
     // 未显式提供 firstFrameAssetId 时，以 imageAssetId 作为视频首帧
@@ -47,7 +54,8 @@ test("固定参考重抽计划：锁定角色/场景/首尾帧顺序与提示词
         { ...baseShot, firstFrameAssetId: null, lastFrameAssetId: null, videoMode: "standard" },
         "video",
     );
-    assert.deepEqual(fallbackFirst.referenceAssetIds, ["img-1", "char-1", "char-2", "scene-1"]);
+    assert.deepEqual(fallbackFirst.referenceAssetIds, ["char-1", "char-2", "scene-1", "img-1"]);
+    assert.equal(fallbackFirst.params.firstFrameAssetId, "img-1");
     assert.equal(fallbackFirst.params.useLastFrame, false);
     assert.equal("videoMode" in fallbackFirst.params, false);
 
@@ -132,13 +140,15 @@ test("POST /shots/:shotId/regenerate：HTTP 路由固定参考顺序、提示词
             lockedReferences: { referenceAssetIds: string[]; note: string; videoMode: string };
         };
         assert.equal(videoJson.ok, true);
-        assert.deepEqual(videoJson.lockedReferences.referenceAssetIds, [firstFrame, lastFrame, char1, char2, scene1]);
-        assert.deepEqual(videoJson.task.referenceAssetIds, [firstFrame, lastFrame, char1, char2, scene1]);
+        assert.deepEqual(videoJson.lockedReferences.referenceAssetIds, [char1, char2, scene1, firstFrame, lastFrame]);
+        assert.deepEqual(videoJson.task.referenceAssetIds, [char1, char2, scene1, firstFrame, lastFrame]);
         assert.equal(videoJson.task.prompt, "雨夜霓虹中女主回头望向镜头");
         assert.equal(videoJson.task.params.seconds, 9);
         assert.equal(videoJson.task.params.aspectRatio, "16:9");
         assert.equal(videoJson.task.params.useLastFrame, true);
         assert.equal(videoJson.task.params.videoMode, "extend");
+        assert.equal(videoJson.task.params.firstFrameAssetId, firstFrame);
+        assert.equal(videoJson.task.params.lastFrameAssetId, lastFrame);
         assert.ok(videoJson.shot.videoAssetId);
         assert.equal(videoJson.shot.firstFrameAssetId, firstFrame);
         assert.equal(videoJson.shot.lastFrameAssetId, lastFrame);

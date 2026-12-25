@@ -12,6 +12,22 @@ import type {
     PipelineScript,
 } from "./orchestrator.js";
 import type { StoryboardService, StoryboardShotRecord, StudioProjectRecord } from "./storyboard.js";
+import { buildCharacterProfileDraft, type CharacterProfileFields, type CharacterViewRef } from "./characters.js";
+
+/** 导入解析出的角色条目：只给结构化设定卡草稿，不再用「电影级角色定妆照…面部特征稳定」这类泛化描述盲生 */
+export type IntakeCharacterDraft = {
+    name: string;
+    role: string;
+    visualPrompt: string;
+    assetId?: string;
+    mainAssetId?: string;
+    locked?: boolean;
+    profile?: CharacterProfileFields;
+    profileConfirmed?: boolean;
+    profileLocked?: boolean;
+    profileDraft?: boolean;
+    views?: CharacterViewRef[];
+};
 
 export type IntakeMode = "idea" | "script" | "storyboard" | "assets" | "project_zip";
 
@@ -427,14 +443,14 @@ export function parseStoryboardJson(raw: string): {
     title?: string;
     logline?: string;
     shots: ParsedShotSpec[];
-    characters: Array<{ name: string; role: string; visualPrompt: string }>;
+    characters: IntakeCharacterDraft[];
     scenes: Array<{ name: string; lighting: string; visualPrompt: string }>;
 } {
     const data = JSON.parse(raw.replace(/^\uFEFF/, "")) as unknown;
     let rawShots: unknown[] = [];
     let title: string | undefined;
     let logline: string | undefined;
-    const characters: Array<{ name: string; role: string; visualPrompt: string }> = [];
+    const characters: IntakeCharacterDraft[] = [];
     const scenes: Array<{ name: string; lighting: string; visualPrompt: string }> = [];
 
     if (Array.isArray(data)) {
@@ -452,10 +468,19 @@ export function parseStoryboardJson(raw: string): {
                     const co = c as Record<string, unknown>;
                     const name = String(co.name ?? co["姓名"] ?? co["角色"] ?? "").trim();
                     if (name) {
+                        const role = String(co.role ?? co["定位"] ?? "主要角色");
+                        const providedAppearance = String(co.visualPrompt ?? co.description ?? co["外貌"] ?? "").trim();
+                        const profile = buildCharacterProfileDraft(name, role);
+                        // 若结构化 JSON 里直接给了外观描述，填入「气质/标志物」提示用户核对，不直接当定稿
                         characters.push({
                             name,
-                            role: String(co.role ?? co["定位"] ?? "主要角色"),
-                            visualPrompt: String(co.visualPrompt ?? co.description ?? co["外貌"] ?? `电影级角色定妆照，${name}`),
+                            role,
+                            visualPrompt: "待补全结构化设定卡（请补全 8 项设定并确认后再生图）",
+                            profile: providedAppearance ? { ...profile, temperament: `（待确认）${providedAppearance.slice(0, 120)}` } : profile,
+                            profileConfirmed: false,
+                            profileLocked: false,
+                            profileDraft: true,
+                            views: [],
                         });
                     }
                 }
@@ -582,7 +607,7 @@ export function parseStoryboardText(raw: string): ParsedShotSpec[] {
 function parseScriptText(raw: string, fallbackTitle?: string): {
     title: string;
     script: PipelineScript;
-    characters: Array<{ name: string; role: string; visualPrompt: string }>;
+    characters: IntakeCharacterDraft[];
     scenes: Array<{ name: string; lighting: string; visualPrompt: string }>;
     shots: ParsedShotSpec[];
 } {
@@ -656,7 +681,13 @@ function parseScriptText(raw: string, fallbackTitle?: string): {
     const characters = [...charNames].slice(0, 5).map((name, idx) => ({
         name,
         role: idx === 0 ? "主角" : "核心角色",
-        visualPrompt: `电影级角色定妆照，${name}，出自《${title}》，面部与服装特征稳定，电影轮廓光，高清写实质感`,
+        // 剧本里只有角色名、没有外观时：给结构化草稿让用户补全确认，确认前不生成定妆
+        visualPrompt: "待补全结构化设定卡（请补全 8 项设定并确认后再生图）",
+        profile: buildCharacterProfileDraft(name, idx === 0 ? "主角" : "核心角色"),
+        profileConfirmed: false,
+        profileLocked: false,
+        profileDraft: true,
+        views: [],
     }));
 
     const scenes = [...sceneNames].slice(0, 4).map((name) => ({
@@ -795,7 +826,7 @@ export class StudioIntakeService {
         let parsedShots: ParsedShotSpec[] = [];
         let jsonTitleHint: string | undefined;
         let jsonLoglineHint: string | undefined;
-        const extraChars: Array<{ name: string; role: string; visualPrompt: string }> = [];
+        const extraChars: IntakeCharacterDraft[] = [];
         const extraScenes: Array<{ name: string; lighting: string; visualPrompt: string }> = [];
 
         for (const doc of structuredDocs) {
@@ -1128,7 +1159,13 @@ export class StudioIntakeService {
                 role: "已导入定妆",
                 visualPrompt: `已导入角色定妆参考：${ca.name}`,
                 assetId: ca.id,
+                mainAssetId: ca.id,
                 locked: ca.locked,
+                profile: buildCharacterProfileDraft(ca.name, "已导入定妆"),
+                profileConfirmed: false,
+                profileLocked: false,
+                profileDraft: true,
+                views: [],
             });
         }
         for (const mc of project.memory.characters) {
@@ -1136,25 +1173,44 @@ export class StudioIntakeService {
                 seenCharNames.add(mc.name);
                 mergedCharacters.push({
                     name: mc.name,
-                    role: "项目记忆角色",
-                    visualPrompt: mc.description,
-                    assetId: mc.assetId,
+                    role: mc.role ?? "项目记忆角色",
+                    visualPrompt: mc.description || `待补全结构化设定卡：${mc.name}`,
+                    assetId: mc.mainAssetId ?? mc.assetId,
+                    mainAssetId: mc.mainAssetId ?? mc.assetId,
                     locked: mc.locked,
+                    profile: mc.profile ?? buildCharacterProfileDraft(mc.name, mc.role ?? "项目记忆角色"),
+                    profileConfirmed: Boolean(mc.profileConfirmed || mc.profileLocked),
+                    profileLocked: Boolean(mc.profileLocked),
+                    profileDraft: !(mc.profileConfirmed || mc.profileLocked),
+                    views: mc.views ?? [],
                 });
             }
         }
         for (const ec of [...extraChars, ...(parsedScriptBundle?.characters ?? [])]) {
             if (!seenCharNames.has(ec.name)) {
                 seenCharNames.add(ec.name);
-                mergedCharacters.push({ ...ec, locked: false });
+                mergedCharacters.push({
+                    ...ec,
+                    locked: false,
+                    profile: ec.profile ?? buildCharacterProfileDraft(ec.name, ec.role),
+                    profileConfirmed: Boolean(ec.profileConfirmed),
+                    profileLocked: false,
+                    profileDraft: !ec.profileConfirmed,
+                    views: ec.views ?? [],
+                });
             }
         }
         if (mergedCharacters.length === 0) {
             mergedCharacters.push({
                 name: "主角",
                 role: "核心角色",
-                visualPrompt: `电影级角色定妆照，《${project.title}》主角，面部特征稳定`,
+                visualPrompt: "待补全结构化设定卡（请补全 8 项设定并确认后再生图）",
                 locked: false,
+                profile: buildCharacterProfileDraft("主角", "核心角色"),
+                profileConfirmed: false,
+                profileLocked: false,
+                profileDraft: true,
+                views: [],
             });
         }
 
@@ -1190,9 +1246,16 @@ export class StudioIntakeService {
         this.storyboard.updateProjectMemory(project.id, {
             characters: mergedCharacters.map((c) => ({
                 name: c.name,
+                role: c.role,
                 description: c.visualPrompt,
-                assetId: c.assetId,
+                assetId: c.mainAssetId ?? c.assetId,
+                mainAssetId: c.mainAssetId ?? c.assetId,
                 locked: Boolean(c.locked),
+                profile: c.profile,
+                profileConfirmed: Boolean(c.profileConfirmed),
+                profileLocked: Boolean(c.profileLocked),
+                profileDraft: c.profileDraft ?? !c.profileConfirmed,
+                views: c.views ?? [],
             })),
             scenes: mergedScenes.map((s) => ({
                 name: s.name,

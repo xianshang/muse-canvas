@@ -105,6 +105,23 @@ export class StudioDatabase {
             CREATE INDEX IF NOT EXISTS idx_shot_qc_shot ON shot_qc_records(shot_id, created_at);
             CREATE INDEX IF NOT EXISTS idx_shot_qc_project ON shot_qc_records(project_id, created_at);
 
+            CREATE TABLE IF NOT EXISTS character_versions (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                character_name TEXT NOT NULL,
+                version_no INTEGER NOT NULL,
+                asset_id TEXT NOT NULL,
+                view_angle TEXT NOT NULL DEFAULT 'front',
+                profile_snapshot_json TEXT NOT NULL DEFAULT '{}',
+                prompt_used TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'candidate',
+                is_main INTEGER NOT NULL DEFAULT 0,
+                source_task_id TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_char_versions_project
+                ON character_versions(project_id, character_name, version_no);
+
             CREATE TABLE IF NOT EXISTS studio_assets (
                 id TEXT PRIMARY KEY,
                 category TEXT NOT NULL,
@@ -317,6 +334,7 @@ export class StudioDatabase {
             videoExports: count("video_export_jobs"),
             audioTracks: count("audio_tracks"),
             qcRecords: count("shot_qc_records"),
+            characterVersions: count("character_versions"),
         };
     }
 
