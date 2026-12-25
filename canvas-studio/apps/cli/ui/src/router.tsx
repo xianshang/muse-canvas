@@ -21,6 +21,15 @@ import StudioHomePage from "./pages/studio-home-page";
 import VideoStudioPage from "./pages/video-studio-page";
 
 export const router = createBrowserRouter([
+    { path: "/", element: <StudioHomePage /> },
+    {
+        path: "/canvas-embed/:id",
+        element: (
+            <div className="h-screen w-screen overflow-hidden bg-[#f8fafc]">
+                <CanvasProjectPage />
+            </div>
+        ),
+    },
     {
         element: (
             <UserLayout>
@@ -29,7 +38,6 @@ export const router = createBrowserRouter([
         ),
         children: [
             { path: "/extensions/:pageId", element: <PluginPageView /> },
-            { path: "/", element: <StudioHomePage /> },
             { path: "/storyboard", element: <StoryboardPage /> },
             { path: "/canvas", element: <CanvasPage /> },
             { path: "/canvas/:id", element: <CanvasProjectPage /> },

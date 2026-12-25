@@ -1,348 +1,1209 @@
-import { useCallback, useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import {
-    ArrowRight,
-    ArrowRightLeft,
-    BookOpen,
-    CheckCircle2,
-    Clapperboard,
-    Cpu,
-    Database,
-    ExternalLink,
-    Film,
-    HardDrive,
-    Images,
-    Layers,
-    Maximize2,
-    Music,
-    Plug,
-    RefreshCw,
-    ShieldCheck,
-    Sparkles,
-    Wand2,
-    Wrench,
-} from "lucide-react";
-import { formatBytes, studioFetch } from "../lib/studio-api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertCircle, CheckCircle2, X } from "lucide-react";
+import { StudioAssetDrawer } from "../components/studio/asset-drawer";
+import { StudioChatPanel } from "../components/studio/chat-panel";
+import { computeStageStatuses, StudioPipelinePanel } from "../components/studio/pipeline-panel";
+import { StudioTopBar } from "../components/studio/top-bar";
+import type {
+    AssetDrawerTab,
+    CenterViewMode,
+    ChatMessage,
+    ConfirmationAction,
+    ConfirmationCardData,
+    IntakeMode,
+    OverviewSnapshot,
+    PipelineGates,
+    StageIndex,
+    StoryboardShot,
+    StudioAsset,
+    StudioProject,
+    WorkspaceSnapshot,
+} from "../components/studio/types";
+import { studioFetch } from "../lib/studio-api";
 
-interface OverviewResponse {
-    stats: {
-        projects: number;
-        shots: number;
-        assets: number;
-        prompts: number;
-        tasks: number;
-        pipelines: number;
-        videoExports: number;
-        audioTracks: number;
-        casBlobs: number;
+const STORAGE_KEY_PROJECT = "muse_studio_active_project_v2";
+
+interface IntakeApiResponse {
+    ok: boolean;
+    mode: IntakeMode;
+    modeLabel: string;
+    resumedStage: StageIndex;
+    resumedStageLabel: string;
+    project: StudioProject;
+    pipeline: WorkspaceSnapshot["pipeline"];
+    shots: StoryboardShot[];
+    ingestedAssets: StudioAsset[];
+    skippedFiles: Array<{ filename: string; reason: string }>;
+    summary: string;
+    confirmationCard: ConfirmationCardData;
+}
+
+function nowTime(): string {
+    return new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+}
+
+function uid(prefix: string): string {
+    return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function pickInitialStage(ws: WorkspaceSnapshot | null): StageIndex {
+    if (!ws) return 1;
+    const statuses = computeStageStatuses(ws, null);
+    for (const stage of [1, 2, 3, 4, 5] as StageIndex[]) {
+        if (statuses[stage] === "waiting_confirm" || statuses[stage] === "active") {
+            return stage;
+        }
+    }
+    for (const stage of [1, 2, 3, 4, 5] as StageIndex[]) {
+        if (statuses[stage] !== "completed") return stage;
+    }
+    return 5;
+}
+
+function buildNextCardFromWorkspace(ws: WorkspaceSnapshot): ConfirmationCardData | null {
+    const pipeline = ws.pipeline;
+    if (!pipeline) return null;
+    const shots = ws.shots;
+    const hasImages = shots.some((s) => Boolean(s.imageAssetId));
+    const hasVideos = shots.some((s) => Boolean(s.videoAssetId));
+    const hasFinals = ws.exports.some((e) => e.status === "completed" && e.projectId === ws.project.id);
+    const assetMap = new Map(ws.assets.map((a) => [a.id, a]));
+
+    const collectThumbs = (ids: string[]) =>
+        ids
+            .map((id) => assetMap.get(id))
+            .filter((a): a is StudioAsset => Boolean(a))
+            .slice(0, 4)
+            .map((a) => ({
+                assetId: a.id,
+                name: a.name,
+                url: a.url,
+                category: a.category,
+                mimeType: a.mimeType,
+            }));
+
+    if (!pipeline.gates.scriptApproved) {
+        return {
+            title: `第 1 步确认 · 剧本《${pipeline.script?.title || ws.project.title}》`,
+            description: "剧本与分场大纲已就绪。确认后将进入角色与场景定妆阶段（不会消耗批量出图额度）。",
+            highlights: [
+                `角色规划：${(pipeline.assetPlan?.characters ?? []).map((c) => c.name).join("、") || "待生成"}`,
+                `当前分镜数：${shots.length} 镜`,
+            ],
+            thumbnails: [],
+            pipelineId: pipeline.id,
+            projectId: ws.project.id,
+            action: {
+                type: "approve_gate",
+                gate: "scriptApproved",
+                label: "确认剧本并继续",
+            },
+        };
+    }
+
+    const castIds = [
+        ...(pipeline.assetPlan?.characters ?? []).map((c) => c.assetId).filter((x): x is string => Boolean(x)),
+        ...(pipeline.assetPlan?.scenes ?? []).map((s) => s.assetId).filter((x): x is string => Boolean(x)),
+    ];
+
+    if (castIds.length === 0) {
+        return {
+            title: "第 2 步 · 生成角色与场景定妆图",
+            description: "剧本已确认。点击下方按钮为角色与场景生成定妆参考图，供后续分镜锁定一致性。",
+            highlights: [
+                `待定妆角色：${pipeline.assetPlan?.characters.length ?? 0} 个`,
+                `待定妆场景：${pipeline.assetPlan?.scenes.length ?? 0} 个`,
+            ],
+            thumbnails: [],
+            pipelineId: pipeline.id,
+            projectId: ws.project.id,
+            action: {
+                type: "generate_casting",
+                label: "生成定妆参考图",
+            },
+        };
+    }
+
+    if (!pipeline.gates.castingLocked) {
+        return {
+            title: "第 2 步确认 · 锁定角色定妆版",
+            description: "定妆参考图已入库。确认锁版后将作为后续所有分镜的锚点资产。",
+            highlights: [`已生成定妆资产：${castIds.length} 份`],
+            thumbnails: collectThumbs(castIds),
+            pipelineId: pipeline.id,
+            projectId: ws.project.id,
+            action: {
+                type: "approve_gate",
+                gate: "castingLocked",
+                label: "锁定定妆并继续",
+            },
+        };
+    }
+
+    if (!hasImages) {
+        if (!pipeline.gates.storyboardApproved) {
+            return {
+                title: `第 3 步确认 · 审核 ${shots.length} 组分镜并出图`,
+                description: "请在中栏检查分镜提示词与台词；确认后即可批量生成分镜关键帧（需人工确认才触发额度消耗）。",
+                highlights: [
+                    `待出图分镜：${shots.length} 镜`,
+                    `画幅比例：${ws.project.aspectRatio}`,
+                ],
+                thumbnails: collectThumbs(castIds),
+                pipelineId: pipeline.id,
+                projectId: ws.project.id,
+                action: {
+                    type: "approve_gate",
+                    gate: "storyboardApproved",
+                    label: "确认分镜表",
+                    secondaryType: "run_images",
+                    secondaryLabel: "直接批量生成分镜图",
+                },
+            };
+        }
+        return {
+            title: `第 3 步 · 批量生成 ${shots.length} 张分镜图`,
+            description: "分镜表已确认。点击确认开始批量生成分镜关键帧，完成后自动同步至无限画布与右侧资产抽屉。",
+            highlights: [`待生成：${shots.filter((s) => !s.imageAssetId).length} 张`],
+            thumbnails: collectThumbs(castIds),
+            pipelineId: pipeline.id,
+            projectId: ws.project.id,
+            action: {
+                type: "run_images",
+                label: "确认并批量生成分镜图",
+            },
+        };
+    }
+
+    if (!hasVideos) {
+        const imgIds = shots.map((s) => s.imageAssetId).filter((x): x is string => Boolean(x));
+        return {
+            title: `第 4 步 · 为 ${shots.length} 个分镜生成动态视频`,
+            description: "分镜关键帧已就绪。确认后将按当前模型配置批量图生视频（支持随时单镜重试）。",
+            highlights: [
+                `已就绪分镜图：${imgIds.length}/${shots.length}`,
+                `待生成视频：${shots.filter((s) => !s.videoAssetId).length} 镜`,
+            ],
+            thumbnails: collectThumbs(imgIds),
+            pipelineId: pipeline.id,
+            projectId: ws.project.id,
+            action: {
+                type: "run_videos",
+                label: "确认并批量生成分镜视频",
+                secondaryType: "assemble_video",
+                secondaryLabel: "直接用分镜图合片",
+            },
+        };
+    }
+
+    if (!hasFinals) {
+        const vidIds = shots.map((s) => s.videoAssetId || s.imageAssetId).filter((x): x is string => Boolean(x));
+        return {
+            title: "第 5 步 · FFmpeg 混音与成片导出",
+            description: "所有分镜视频已就绪，点击下方按钮立即使用本地 FFmpeg 合成带淡入淡出与字幕的最终成片。",
+            highlights: [`可用分镜视频：${shots.filter((s) => Boolean(s.videoAssetId)).length}/${shots.length}`],
+            thumbnails: collectThumbs(vidIds),
+            pipelineId: pipeline.id,
+            projectId: ws.project.id,
+            action: {
+                type: "assemble_video",
+                label: "立即混音并导出成片",
+            },
+        };
+    }
+
+    return null;
+}
+
+function buildWelcomeMessage(ws: WorkspaceSnapshot | null): ChatMessage {
+    if (!ws) {
+        return {
+            id: uid("welcome"),
+            role: "assistant",
+            text: "欢迎来到创作工作台。把一句话创意、现成剧本、分镜表、素材文件，或者整个项目 .zip 直接拖进来，我会自动识别进度并从对应阶段接力。",
+            timestamp: nowTime(),
+        };
+    }
+    const imgCount = ws.shots.filter((s) => Boolean(s.imageAssetId)).length;
+    const vidCount = ws.shots.filter((s) => Boolean(s.videoAssetId)).length;
+    const nextCard = buildNextCardFromWorkspace(ws);
+    return {
+        id: uid("welcome"),
+        role: "assistant",
+        text: `已加载项目《${ws.project.title}》（${ws.shots.length} 镜 · 分镜图 ${imgCount} · 视频 ${vidCount}）。你可以直接点击下方卡片推进当前阶段，或把新剧本、分镜、素材 / .zip 拖进对话框接力创作。`,
+        confirmationCard: nextCard ?? undefined,
+        timestamp: nowTime(),
     };
-    cas: { uniqueBlobs: number; uniqueBytes: number; totalRefs: number; dedupedRefs: number };
-    provider: {
-        activeProviderId: "mock" | "openai-compatible";
-        name: string;
-        baseUrl: string;
-        hasApiKey: boolean;
-    };
-    capabilities: {
-        healthy: boolean;
-        mode: "normal" | "degraded_readonly";
-        models: string[];
-        probeMessage?: string;
-        imageTagFormat: string;
-        multipartVideo: boolean;
-        firstLastFrame: boolean;
-    };
-    ffmpeg: { available: boolean; ffmpegVersion: string | null };
 }
 
 export default function StudioHomePage() {
-    const navigate = useNavigate();
-    const [overview, setOverview] = useState<OverviewResponse | null>(null);
-    const [loading, setLoading] = useState(true);
-    const [quickIdea, setQuickIdea] = useState("");
-    const [launching, setLaunching] = useState(false);
+    const [overview, setOverview] = useState<OverviewSnapshot | null>(null);
+    const [projects, setProjects] = useState<StudioProject[]>([]);
+    const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+    const [workspace, setWorkspace] = useState<WorkspaceSnapshot | null>(null);
+    const [loadingWorkspace, setLoadingWorkspace] = useState(true);
 
-    const load = useCallback(async () => {
-        setLoading(true);
-        const res = await studioFetch<OverviewResponse>("/api/studio/overview");
-        if (res.ok && res.data) setOverview(res.data);
-        setLoading(false);
+    const [centerMode, setCenterMode] = useState<CenterViewMode>("pipeline");
+    const [focusedStage, setFocusedStage] = useState<StageIndex>(1);
+    const [selectedShotId, setSelectedShotId] = useState<string | null>(null);
+    const [assetTab, setAssetTab] = useState<AssetDrawerTab>("casting");
+    const [aspectRatio, setAspectRatio] = useState<"9:16" | "16:9" | "1:1">("9:16");
+    const [canvasRevision, setCanvasRevision] = useState(0);
+
+    const [messagesByProject, setMessagesByProject] = useState<Record<string, ChatMessage[]>>({});
+    const [sendingIntake, setSendingIntake] = useState(false);
+    const [confirmingMessageId, setConfirmingMessageId] = useState<string | null>(null);
+    const [busyAction, setBusyAction] = useState<string | null>(null);
+    const [uploadingDrawer, setUploadingDrawer] = useState(false);
+
+    const [newProjectModalOpen, setNewProjectModalOpen] = useState(false);
+    const [newProjectTitle, setNewProjectTitle] = useState("");
+    const [newProjectLogline, setNewProjectLogline] = useState("");
+    const [newProjectAspect, setNewProjectAspect] = useState<"9:16" | "16:9" | "1:1">("9:16");
+    const [creatingProject, setCreatingProject] = useState(false);
+
+    const [toast, setToast] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+    const toastTimerRef = useRef<number | null>(null);
+
+    const showToast = useCallback((kind: "ok" | "err", text: string) => {
+        setToast({ kind, text });
+        if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = window.setTimeout(() => setToast(null), 3600);
     }, []);
 
-    useEffect(() => {
-        void load();
-    }, [load]);
+    const activeChatKey = activeProjectId ?? "__default__";
+    const activeMessages = messagesByProject[activeChatKey] ?? [];
 
-    const launchQuickPipeline = async () => {
-        const idea = quickIdea.trim() || "雨夜赛博街角，女侦探林雾收到一枚指向明天的加密记忆芯片";
-        setLaunching(true);
-        const res = await studioFetch<{ pipeline: { id: string } }>("/api/studio/pipelines", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ idea, shotCount: 4, aspectRatio: "9:16" }),
-        });
-        setLaunching(false);
-        if (res.ok && res.data?.pipeline?.id) {
-            navigate(`/studio-create?pipeline=${encodeURIComponent(res.data.pipeline.id)}`);
+    const appendMessages = useCallback((projectKey: string, items: ChatMessage[]) => {
+        setMessagesByProject((prev) => ({
+            ...prev,
+            [projectKey]: [...(prev[projectKey] ?? []), ...items],
+        }));
+    }, []);
+
+    const markCardConfirmed = useCallback((projectKey: string, messageId: string, note: string) => {
+        setMessagesByProject((prev) => ({
+            ...prev,
+            [projectKey]: (prev[projectKey] ?? []).map((m) =>
+                m.id === messageId && m.confirmationCard
+                    ? { ...m, confirmationCard: { ...m.confirmationCard, confirmed: true, confirmedNote: note } }
+                    : m,
+            ),
+        }));
+    }, []);
+
+    const loadOverview = useCallback(async () => {
+        const res = await studioFetch<OverviewSnapshot>("/api/studio/overview");
+        if (res.ok && res.data) {
+            setOverview(res.data);
+        }
+    }, []);
+
+    const loadProjects = useCallback(async (): Promise<StudioProject[]> => {
+        const res = await studioFetch<{ projects: StudioProject[] }>("/api/studio/projects");
+        if (res.ok && res.data) {
+            setProjects(res.data.projects);
+            return res.data.projects;
+        }
+        return [];
+    }, []);
+
+    const loadWorkspace = useCallback(
+        async (
+            projectId: string,
+            options?: { autoStage?: boolean; seedWelcomeIfEmpty?: boolean },
+        ): Promise<WorkspaceSnapshot | null> => {
+            setLoadingWorkspace(true);
+            try {
+                const res = await studioFetch<WorkspaceSnapshot & { ok: boolean }>(
+                    `/api/studio/projects/${encodeURIComponent(projectId)}/workspace`,
+                );
+                if (!res.ok || !res.data) {
+                    showToast("err", res.error || "加载项目工作台失败");
+                    return null;
+                }
+                const ws: WorkspaceSnapshot = {
+                    project: res.data.project,
+                    pipeline: res.data.pipeline,
+                    shots: res.data.shots,
+                    tasks: res.data.tasks,
+                    projectAssetIds: res.data.projectAssetIds,
+                    assets: res.data.assets,
+                    audioTracks: res.data.audioTracks,
+                    exports: res.data.exports,
+                };
+                setWorkspace(ws);
+                if (
+                    ws.project.aspectRatio === "9:16" ||
+                    ws.project.aspectRatio === "16:9" ||
+                    ws.project.aspectRatio === "1:1"
+                ) {
+                    setAspectRatio(ws.project.aspectRatio);
+                }
+                if (ws.shots.length > 0) {
+                    setSelectedShotId((prev) => (prev && ws.shots.some((s) => s.id === prev) ? prev : ws.shots[0].id));
+                } else {
+                    setSelectedShotId(null);
+                }
+                if (options?.autoStage) {
+                    setFocusedStage(pickInitialStage(ws));
+                }
+                if (options?.seedWelcomeIfEmpty) {
+                    setMessagesByProject((prev) => {
+                        if (prev[projectId] && prev[projectId].length > 0) return prev;
+                        return { ...prev, [projectId]: [buildWelcomeMessage(ws)] };
+                    });
+                }
+                return ws;
+            } finally {
+                setLoadingWorkspace(false);
+            }
+        },
+        [showToast],
+    );
+
+    useEffect(() => {
+        let cancelled = false;
+        (async () => {
+            const [, list] = await Promise.all([loadOverview(), loadProjects()]);
+            if (cancelled) return;
+            const savedId = window.localStorage.getItem(STORAGE_KEY_PROJECT);
+            const chosen =
+                (savedId && list.find((p) => p.id === savedId)) ||
+                list.find((p) => (p.shotCount ?? 0) > 0) ||
+                list[0] ||
+                null;
+            if (chosen) {
+                setActiveProjectId(chosen.id);
+                window.localStorage.setItem(STORAGE_KEY_PROJECT, chosen.id);
+                await loadWorkspace(chosen.id, { autoStage: true, seedWelcomeIfEmpty: true });
+            } else {
+                setLoadingWorkspace(false);
+                setMessagesByProject({ __default__: [buildWelcomeMessage(null)] });
+            }
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, [loadOverview, loadProjects, loadWorkspace]);
+
+    const handleSelectProject = useCallback(
+        async (projectId: string) => {
+            setActiveProjectId(projectId);
+            window.localStorage.setItem(STORAGE_KEY_PROJECT, projectId);
+            await loadWorkspace(projectId, { autoStage: true, seedWelcomeIfEmpty: true });
+        },
+        [loadWorkspace],
+    );
+
+    const handleCreateProjectSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!newProjectTitle.trim()) return;
+        setCreatingProject(true);
+        try {
+            const res = await studioFetch<{ project: StudioProject }>("/api/studio/projects", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    title: newProjectTitle.trim(),
+                    logline: newProjectLogline.trim(),
+                    aspectRatio: newProjectAspect,
+                }),
+            });
+            if (!res.ok || !res.data?.project) {
+                showToast("err", res.error || "新建项目失败");
+                return;
+            }
+            const created = res.data.project;
+            await loadProjects();
+            await loadOverview();
+            setNewProjectModalOpen(false);
+            setNewProjectTitle("");
+            setNewProjectLogline("");
+            setActiveProjectId(created.id);
+            window.localStorage.setItem(STORAGE_KEY_PROJECT, created.id);
+            await loadWorkspace(created.id, { autoStage: true, seedWelcomeIfEmpty: true });
+            showToast("ok", `已新建项目《${created.title}》`);
+        } finally {
+            setCreatingProject(false);
         }
     };
 
-    const modules = [
-        {
-            to: "/storyboard",
-            icon: Clapperboard,
-            accent: "bg-indigo-50 text-indigo-700 border-indigo-200",
-            title: "画布 & 分镜道",
-            tag: `${overview?.stats.projects ?? 0} 项目 · ${overview?.stats.shots ?? 0} 分镜`,
-            desc: "按集 / 场 / 镜组织分镜轨道，与原生无限画布双向同步投影，自动按连线顺序维护 @Image1/[图1] 角色绑定。",
+    const handleSendIntake = useCallback(
+        async ({ text, files }: { text: string; files: File[] }) => {
+            const cleanText = text.trim();
+            if (!cleanText && files.length === 0) return;
+
+            const userMsg: ChatMessage = {
+                id: uid("usr"),
+                role: "user",
+                text: cleanText || `已拖入 ${files.length} 个文件进行智能识别`,
+                files: files.map((f) => ({ name: f.name, size: f.size })),
+                timestamp: nowTime(),
+            };
+            appendMessages(activeChatKey, [userMsg]);
+            setSendingIntake(true);
+
+            try {
+                let res: { ok: boolean; data?: IntakeApiResponse; error?: string; code?: string };
+                if (files.length > 0) {
+                    const form = new FormData();
+                    if (cleanText) form.append("text", cleanText);
+                    if (activeProjectId) form.append("projectId", activeProjectId);
+                    form.append("aspectRatio", aspectRatio);
+                    for (const f of files) {
+                        form.append("files", f, f.name);
+                    }
+                    res = await studioFetch<IntakeApiResponse>("/api/studio/intake", {
+                        method: "POST",
+                        body: form,
+                    });
+                } else {
+                    res = await studioFetch<IntakeApiResponse>("/api/studio/intake", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            text: cleanText,
+                            projectId: activeProjectId ?? undefined,
+                            aspectRatio,
+                        }),
+                    });
+                }
+
+                if (!res.ok || !res.data) {
+                    appendMessages(activeChatKey, [
+                        {
+                            id: uid("err"),
+                            role: "assistant",
+                            text: `解析未通过：${res.error || "请检查输入内容或文件格式后重试。"}`,
+                            timestamp: nowTime(),
+                        },
+                    ]);
+                    showToast("err", res.error || "智能导入失败");
+                    return;
+                }
+
+                const intakeData = res.data;
+                const targetProjectId = intakeData.project.id;
+                const assistantMsg: ChatMessage = {
+                    id: uid("ast"),
+                    role: "assistant",
+                    text: intakeData.summary,
+                    modeLabel: intakeData.modeLabel,
+                    resumedStageLabel: intakeData.resumedStageLabel,
+                    confirmationCard: {
+                        ...intakeData.confirmationCard,
+                        pipelineId: intakeData.pipeline?.id,
+                        projectId: targetProjectId,
+                    },
+                    timestamp: nowTime(),
+                };
+
+                if (targetProjectId !== activeProjectId) {
+                    setMessagesByProject((prev) => ({
+                        ...prev,
+                        [targetProjectId]: [...(prev[targetProjectId] ?? []), userMsg, assistantMsg],
+                    }));
+                    setActiveProjectId(targetProjectId);
+                    window.localStorage.setItem(STORAGE_KEY_PROJECT, targetProjectId);
+                } else {
+                    appendMessages(targetProjectId, [assistantMsg]);
+                }
+
+                await Promise.all([loadProjects(), loadOverview()]);
+                await loadWorkspace(targetProjectId, { autoStage: false, seedWelcomeIfEmpty: false });
+                setFocusedStage(intakeData.resumedStage);
+                setCanvasRevision((r) => r + 1);
+
+                if (intakeData.ingestedAssets.length > 0) {
+                    const cats = new Set(intakeData.ingestedAssets.map((a) => a.category));
+                    if (cats.has("final_video")) setAssetTab("finals");
+                    else if (cats.has("video") || cats.has("bgm") || cats.has("voice") || cats.has("sfx")) setAssetTab("media");
+                    else if (cats.has("image")) setAssetTab("images");
+                    else setAssetTab("casting");
+                }
+                showToast("ok", `${intakeData.modeLabel}已接力至「${intakeData.resumedStageLabel}」`);
+            } finally {
+                setSendingIntake(false);
+            }
         },
-        {
-            to: "/studio-create",
-            icon: Wand2,
-            accent: "bg-violet-50 text-violet-700 border-violet-200",
-            title: "Agent 创作编排",
-            tag: `${overview?.stats.pipelines ?? 0} 流水线 · 四道闸门`,
-            desc: "一句话生成剧本、定妆表与分镜草案，内置剧本定版 / 定妆锁版 / 分镜确认 / 出片确认四道人工确认闸门，支持续集延续。",
+        [activeChatKey, activeProjectId, appendMessages, aspectRatio, loadOverview, loadProjects, loadWorkspace, showToast],
+    );
+
+    const runApproveGate = useCallback(
+        async (
+            gate: keyof PipelineGates,
+            scriptOverride?: Record<string, unknown>,
+            explicitPipelineId?: string,
+            explicitProjectId?: string,
+        ): Promise<WorkspaceSnapshot | null> => {
+            const pipelineId = explicitPipelineId || workspace?.pipeline?.id;
+            const projectId = explicitProjectId || activeProjectId;
+            if (!pipelineId || !projectId) {
+                showToast("err", "当前项目尚未创建编排流水线，请先在左侧对话框输入创意或剧本");
+                return null;
+            }
+            setBusyAction(`gate:${gate}`);
+            try {
+                const res = await studioFetch(`/api/studio/pipelines/${encodeURIComponent(pipelineId)}/approve-gate`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ gate, approved: true, ...(scriptOverride ? { scriptOverride } : {}) }),
+                });
+                if (!res.ok) {
+                    showToast("err", res.error || "门禁确认失败");
+                    return null;
+                }
+                const updated = await loadWorkspace(projectId, { autoStage: false });
+                if (gate === "scriptApproved") setFocusedStage(2);
+                else if (gate === "castingLocked") setFocusedStage(3);
+                else if (gate === "storyboardApproved") setFocusedStage(3);
+                else if (gate === "renderApproved") setFocusedStage(4);
+                setCanvasRevision((r) => r + 1);
+                showToast("ok", "门禁已确认，已进入下一环节");
+                return updated;
+            } finally {
+                setBusyAction(null);
+            }
         },
-        {
-            to: "/studio-assets",
-            icon: Images,
-            accent: "bg-emerald-50 text-emerald-700 border-emerald-200",
-            title: "本地资产库",
-            tag: `${overview?.stats.assets ?? 0} 资产 · SHA-256 去重`,
-            desc: "角色、场景、道具、服装、音频与成片统一入库；内容寻址自动去重，支持角色定妆版本锁定防换脸漂移，一键插画布。",
+        [activeProjectId, loadWorkspace, showToast, workspace?.pipeline?.id],
+    );
+
+    const runGenerateCasting = useCallback(
+        async (explicitPipelineId?: string, explicitProjectId?: string): Promise<WorkspaceSnapshot | null> => {
+            const pipelineId = explicitPipelineId || workspace?.pipeline?.id;
+            const projectId = explicitProjectId || activeProjectId;
+            if (!pipelineId || !projectId) return null;
+            setBusyAction("casting");
+            try {
+                const res = await studioFetch(`/api/studio/pipelines/${encodeURIComponent(pipelineId)}/generate-casting`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({}),
+                });
+                if (!res.ok) {
+                    showToast("err", res.error || "生成定妆参考图失败");
+                    return null;
+                }
+                const updated = await loadWorkspace(projectId, { autoStage: false });
+                await loadOverview();
+                setFocusedStage(2);
+                setAssetTab("casting");
+                setCanvasRevision((r) => r + 1);
+                showToast("ok", "角色与场景定妆图已生成并入库");
+                return updated;
+            } finally {
+                setBusyAction(null);
+            }
         },
-        {
-            to: "/prompt-library",
-            icon: BookOpen,
-            accent: "bg-amber-50 text-amber-700 border-amber-200",
-            title: "本地提示词库",
-            tag: `${overview?.stats.prompts ?? 0} 模板 · 支持 JSON 导库`,
-            desc: "「分类·场景+时长」规范整理、空格标签检索、纯提示词/需参考图筛选、实测记录回写，直接兼容导入 96 条视频案例库。",
+        [activeProjectId, loadOverview, loadWorkspace, showToast, workspace?.pipeline?.id],
+    );
+
+    const runBatchImages = useCallback(
+        async (explicitPipelineId?: string, explicitProjectId?: string): Promise<WorkspaceSnapshot | null> => {
+            const pipelineId = explicitPipelineId || workspace?.pipeline?.id;
+            const projectId = explicitProjectId || activeProjectId;
+            if (!pipelineId || !projectId) return null;
+            setBusyAction("images");
+            try {
+                // Ensure prerequisite gates are open when user clicks confirm
+                const gates = workspace?.pipeline?.gates;
+                if (gates && !gates.storyboardApproved) {
+                    await studioFetch(`/api/studio/pipelines/${encodeURIComponent(pipelineId)}/approve-gate`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ gate: "storyboardApproved", approved: true }),
+                    });
+                }
+                const res = await studioFetch(`/api/studio/pipelines/${encodeURIComponent(pipelineId)}/run-images`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({}),
+                });
+                if (!res.ok) {
+                    showToast("err", res.error || "批量生成分镜图失败");
+                    return null;
+                }
+                const updated = await loadWorkspace(projectId, { autoStage: false });
+                await loadOverview();
+                setFocusedStage(3);
+                setAssetTab("images");
+                setCanvasRevision((r) => r + 1);
+                showToast("ok", "分镜关键帧批量生成完成");
+                return updated;
+            } finally {
+                setBusyAction(null);
+            }
         },
-        {
-            to: "/video-studio",
-            icon: Film,
-            accent: "bg-rose-50 text-rose-700 border-rose-200",
-            title: "本地 FFmpeg 合片台",
-            tag: `${overview?.stats.videoExports ?? 0} 导出任务 · ASS 字幕`,
-            desc: "时间线排序裁剪、xfade 淡入转场、Noto Sans CJK SC 中文字幕烧录、9:16/16:9/1:1 一键预设、实时进度取消与成片自动入库。",
+        [activeProjectId, loadOverview, loadWorkspace, showToast, workspace?.pipeline?.gates, workspace?.pipeline?.id],
+    );
+
+    const runBatchVideos = useCallback(
+        async (explicitPipelineId?: string, explicitProjectId?: string): Promise<WorkspaceSnapshot | null> => {
+            const pipelineId = explicitPipelineId || workspace?.pipeline?.id;
+            const projectId = explicitProjectId || activeProjectId;
+            if (!pipelineId || !projectId) return null;
+            setBusyAction("videos");
+            try {
+                const gates = workspace?.pipeline?.gates;
+                if (gates && !gates.renderApproved) {
+                    await studioFetch(`/api/studio/pipelines/${encodeURIComponent(pipelineId)}/approve-gate`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ gate: "renderApproved", approved: true }),
+                    });
+                }
+                const res = await studioFetch(`/api/studio/pipelines/${encodeURIComponent(pipelineId)}/run-videos`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({}),
+                });
+                if (!res.ok) {
+                    showToast("err", res.error || "批量生成分镜视频失败");
+                    return null;
+                }
+                const updated = await loadWorkspace(projectId, { autoStage: false });
+                await loadOverview();
+                setFocusedStage(4);
+                setAssetTab("media");
+                setCanvasRevision((r) => r + 1);
+                showToast("ok", "分镜视频批量生成完成");
+                return updated;
+            } finally {
+                setBusyAction(null);
+            }
         },
-        {
-            to: "/audio-studio",
-            icon: Music,
-            accent: "bg-sky-50 text-sky-700 border-sky-200",
-            title: "音源频道 & 混音台",
-            tag: `${overview?.stats.audioTracks ?? 0} 音源 · 闪避混音`,
-            desc: "带版权来源标签的 BGM / 音效 / 环境声库，内置 FFmpeg 对白+BGM 自动闪避（sidechaincompress）与 EBU R128 响度归一，支持 TTS/ASR。",
+        [activeProjectId, loadOverview, loadWorkspace, showToast, workspace?.pipeline?.gates, workspace?.pipeline?.id],
+    );
+
+    const runAssembleVideo = useCallback(
+        async (
+            options: { bgmAssetId?: string; burnSubtitles: boolean; presetId: string },
+            explicitProjectId?: string,
+        ): Promise<WorkspaceSnapshot | null> => {
+            const projectId = explicitProjectId || activeProjectId;
+            if (!projectId || !workspace) return null;
+            const clips = workspace.shots
+                .map((s) => {
+                    const assetId = s.videoAssetId || s.imageAssetId;
+                    if (!assetId) return null;
+                    return {
+                        source: { type: "studio_asset", assetId },
+                        duration: Math.max(2, s.durationSec || 4),
+                        label: `镜${s.shot} ${s.title}`,
+                    };
+                })
+                .filter((c): c is NonNullable<typeof c> => Boolean(c));
+
+            if (clips.length === 0) {
+                showToast("err", "当前没有可合片的分镜图或视频，请先完成第 3 或第 4 阶段");
+                return null;
+            }
+
+            let cursor = 0;
+            const subtitles = options.burnSubtitles
+                ? workspace.shots
+                      .filter((s) => Boolean(s.videoAssetId || s.imageAssetId))
+                      .map((s) => {
+                          const dur = Math.max(2, s.durationSec || 4);
+                          const item = {
+                              startSec: cursor,
+                              endSec: cursor + dur - 0.15,
+                              text: (s.dialogue || s.title).slice(0, 64),
+                          };
+                          cursor += dur;
+                          return item;
+                      })
+                      .filter((item) => item.text.trim().length > 0)
+                : [];
+
+            setBusyAction("assemble");
+            try {
+                const body: Record<string, unknown> = {
+                    projectId,
+                    title: `${workspace.project.title} · 混音成片`,
+                    clips,
+                    presetId: options.presetId,
+                    transition: "fade",
+                    transitionDurationSec: 0.4,
+                    subtitleMode: options.burnSubtitles && subtitles.length > 0 ? "burn" : "none",
+                    subtitles,
+                };
+                if (options.bgmAssetId) {
+                    body.bgm = {
+                        source: { type: "studio_asset", assetId: options.bgmAssetId },
+                        volume: 0.35,
+                        loop: true,
+                    };
+                }
+                const res = await studioFetch("/api/video/export?sync=true", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(body),
+                });
+                if (!res.ok) {
+                    showToast("err", res.error || "FFmpeg 合片失败");
+                    return null;
+                }
+                const updated = await loadWorkspace(projectId, { autoStage: false });
+                await loadOverview();
+                setFocusedStage(5);
+                setAssetTab("finals");
+                showToast("ok", "最终成片导出完成，可在中栏或右侧「最终成片」预览下载");
+                return updated;
+            } finally {
+                setBusyAction(null);
+            }
         },
-        {
-            to: "/channels",
-            icon: ArrowRightLeft,
-            accent: "bg-teal-50 text-teal-700 border-teal-200",
-            title: "多渠道能力调度",
-            tag: "Python channels/ · 同集亲和",
-            desc: "接入 xianshang/muse-canvas 渠道调度引擎：同集角色画风亲和、可重试故障自动切换、额度耗尽即停不绕过账号池限制。",
+        [activeProjectId, loadOverview, loadWorkspace, showToast, workspace],
+    );
+
+    const handleConfirmCard = useCallback(
+        async (
+            messageId: string,
+            action: ConfirmationAction,
+            meta: { pipelineId?: string; projectId?: string },
+        ) => {
+            const targetProjectId = meta.projectId || activeProjectId;
+            if (!targetProjectId) return;
+            setConfirmingMessageId(messageId);
+            try {
+                let updated: WorkspaceSnapshot | null = null;
+                let note = "已确认执行";
+
+                if (action.type === "approve_gate" && action.gate) {
+                    updated = await runApproveGate(action.gate, undefined, meta.pipelineId, targetProjectId);
+                    note = `已确认门禁（${action.label}）`;
+                } else if (action.type === "generate_casting") {
+                    updated = await runGenerateCasting(meta.pipelineId, targetProjectId);
+                    note = "定妆参考图已生成";
+                } else if (action.type === "run_images") {
+                    updated = await runBatchImages(meta.pipelineId, targetProjectId);
+                    note = "分镜关键帧已批量生成";
+                } else if (action.type === "run_videos") {
+                    updated = await runBatchVideos(meta.pipelineId, targetProjectId);
+                    note = "分镜视频已批量生成";
+                } else if (action.type === "assemble_video") {
+                    const presetId =
+                        aspectRatio === "16:9"
+                            ? "landscape_16_9_hd"
+                            : aspectRatio === "1:1"
+                              ? "square_1_1"
+                              : "portrait_9_16_hd";
+                    updated = await runAssembleVideo({ burnSubtitles: true, presetId }, targetProjectId);
+                    note = "FFmpeg 成片已导出";
+                }
+
+                if (updated) {
+                    markCardConfirmed(targetProjectId, messageId, note);
+                    const nextCard = buildNextCardFromWorkspace(updated);
+                    appendMessages(targetProjectId, [
+                        {
+                            id: uid("step"),
+                            role: "assistant",
+                            text: nextCard
+                                ? `${note}，中栏流水线与右侧资产抽屉已同步更新。请确认下一步操作：`
+                                : `${note}！当前项目 5 个阶段已全部完成，你可以在右侧「最终成片」直接播放或一键下载。`,
+                            confirmationCard: nextCard ?? undefined,
+                            timestamp: nowTime(),
+                        },
+                    ]);
+                }
+            } finally {
+                setConfirmingMessageId(null);
+            }
         },
-        {
-            to: "/toolbox",
-            icon: Wrench,
-            accent: "bg-orange-50 text-orange-700 border-orange-200",
-            title: "短剧工具箱",
-            tag: "Python features/ · 5 大实用件",
-            desc: "场景卡一致性锁、封面 PIL 生成预览、每集分镜提示词包导出、人物/分镜待确认指派，以及声音锁定与真人克隆授权声明校验。",
+        [
+            activeProjectId,
+            appendMessages,
+            aspectRatio,
+            markCardConfirmed,
+            runApproveGate,
+            runAssembleVideo,
+            runBatchImages,
+            runBatchVideos,
+            runGenerateCasting,
+        ],
+    );
+
+    const handleSaveShot = useCallback(
+        async (shotId: string, patch: Partial<StoryboardShot>) => {
+            if (!activeProjectId) return;
+            setBusyAction(`save:${shotId}`);
+            try {
+                const res = await studioFetch(
+                    `/api/studio/projects/${encodeURIComponent(activeProjectId)}/shots/${encodeURIComponent(shotId)}`,
+                    {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(patch),
+                    },
+                );
+                if (!res.ok) {
+                    showToast("err", res.error || "保存分镜失败");
+                    return;
+                }
+                await loadWorkspace(activeProjectId, { autoStage: false });
+                setCanvasRevision((r) => r + 1);
+                showToast("ok", "分镜已保存并同步至无限画布");
+            } finally {
+                setBusyAction(null);
+            }
         },
-        {
-            to: "/mcp-tools",
-            icon: Plug,
-            accent: "bg-purple-50 text-purple-700 border-purple-200",
-            title: "MCP 连接器 & P5 控制台",
-            tag: "14 个工具 · stdio JSON-RPC",
-            desc: "在线浏览并测试 Python mcp/ 的 14 个工具（含敏感词与确认闸门拦截），一键复制 Claude/Cursor stdio 配置，直通原生 P5 调度台。",
+        [activeProjectId, loadWorkspace, showToast],
+    );
+
+    const handleAddShot = useCallback(async () => {
+        if (!activeProjectId || !workspace) return;
+        const nextNum = workspace.shots.length + 1;
+        setBusyAction("add_shot");
+        try {
+            const res = await studioFetch(`/api/studio/projects/${encodeURIComponent(activeProjectId)}/shots`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    episode: workspace.pipeline?.episodeNumber ?? 1,
+                    scene: 1,
+                    shot: nextNum,
+                    title: `新分镜 ${nextNum}`,
+                    prompt: "中景推进，延续当前项目光影与角色服装一致性",
+                    dialogue: "",
+                    camera: "中景缓推",
+                    durationSec: 4,
+                    aspectRatio: workspace.project.aspectRatio,
+                }),
+            });
+            if (!res.ok) {
+                showToast("err", res.error || "新增分镜失败");
+                return;
+            }
+            await loadWorkspace(activeProjectId, { autoStage: false });
+            setCanvasRevision((r) => r + 1);
+            showToast("ok", `已新增镜 ${nextNum}`);
+        } finally {
+            setBusyAction(null);
+        }
+    }, [activeProjectId, loadWorkspace, showToast, workspace]);
+
+    const handleRegenerateShot = useCallback(
+        async (shotId: string, kind: "image" | "video") => {
+            if (!activeProjectId) return;
+            setBusyAction(`regen:${shotId}:${kind}`);
+            try {
+                const res = await studioFetch(
+                    `/api/studio/projects/${encodeURIComponent(activeProjectId)}/shots/${encodeURIComponent(shotId)}/regenerate`,
+                    {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ kind }),
+                    },
+                );
+                if (!res.ok) {
+                    showToast("err", res.error || "单镜重抽失败");
+                    return;
+                }
+                await loadWorkspace(activeProjectId, { autoStage: false });
+                await loadOverview();
+                setAssetTab(kind === "video" ? "media" : "images");
+                setCanvasRevision((r) => r + 1);
+                showToast("ok", kind === "video" ? "单镜视频重抽完成" : "单镜分镜图重绘完成");
+            } finally {
+                setBusyAction(null);
+            }
         },
-    ];
+        [activeProjectId, loadOverview, loadWorkspace, showToast],
+    );
+
+    const handleSyncCanvas = useCallback(async () => {
+        if (!activeProjectId) return;
+        setBusyAction("sync_canvas");
+        try {
+            const res = await studioFetch(`/api/studio/projects/${encodeURIComponent(activeProjectId)}/sync-canvas`, {
+                method: "POST",
+            });
+            if (!res.ok) {
+                showToast("err", res.error || "同步画布失败");
+                return;
+            }
+            setCanvasRevision((r) => r + 1);
+            showToast("ok", "已将当前分镜与资产同步到无限画布");
+        } finally {
+            setBusyAction(null);
+        }
+    }, [activeProjectId, showToast]);
+
+    const handleToggleAssetLock = useCallback(
+        async (asset: StudioAsset) => {
+            const endpoint = asset.locked ? "unlock" : "lock";
+            const res = await studioFetch(`/api/studio/assets/${encodeURIComponent(asset.id)}/${endpoint}`, {
+                method: "POST",
+            });
+            if (!res.ok) {
+                showToast("err", res.error || "切换锁版状态失败");
+                return;
+            }
+            if (activeProjectId) {
+                await loadWorkspace(activeProjectId, { autoStage: false });
+            }
+            showToast("ok", asset.locked ? `已解锁「${asset.name}」` : `已锁定「${asset.name}」为项目锚点`);
+        },
+        [activeProjectId, loadWorkspace, showToast],
+    );
+
+    const handleReuseAsset = useCallback(
+        async (asset: StudioAsset) => {
+            if (!activeProjectId) {
+                showToast("err", "请先选择一个项目");
+                return;
+            }
+            const res = await studioFetch(`/api/studio/projects/${encodeURIComponent(activeProjectId)}/attach-asset`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    assetId: asset.id,
+                    ...(selectedShotId ? { shotId: selectedShotId } : {}),
+                }),
+            });
+            if (!res.ok) {
+                showToast("err", res.error || "复用资产到当前工作流失败");
+                return;
+            }
+            await loadWorkspace(activeProjectId, { autoStage: false });
+            setCanvasRevision((r) => r + 1);
+            showToast("ok", `已将「${asset.name}」接入当前工作流`);
+        },
+        [activeProjectId, loadWorkspace, selectedShotId, showToast],
+    );
+
+    const handleDrawerUploadFiles = useCallback(
+        async (files: File[]) => {
+            if (files.length === 0) return;
+            setUploadingDrawer(true);
+            try {
+                const form = new FormData();
+                form.append("modeHint", "assets");
+                if (activeProjectId) form.append("projectId", activeProjectId);
+                form.append("aspectRatio", aspectRatio);
+                for (const f of files) {
+                    form.append("files", f, f.name);
+                }
+                const res = await studioFetch<IntakeApiResponse>("/api/studio/intake", {
+                    method: "POST",
+                    body: form,
+                });
+                if (!res.ok || !res.data) {
+                    showToast("err", res.error || "上传资产失败");
+                    return;
+                }
+                const targetId = res.data.project.id;
+                if (targetId !== activeProjectId) {
+                    setActiveProjectId(targetId);
+                    window.localStorage.setItem(STORAGE_KEY_PROJECT, targetId);
+                }
+                await Promise.all([loadProjects(), loadOverview()]);
+                await loadWorkspace(targetId, { autoStage: false });
+                showToast("ok", `已入库 ${res.data.ingestedAssets.length} 份新资产`);
+            } finally {
+                setUploadingDrawer(false);
+            }
+        },
+        [activeProjectId, aspectRatio, loadOverview, loadProjects, loadWorkspace, showToast],
+    );
+
+    const handleApplyPromptToShot = useCallback(
+        async (promptText: string) => {
+            if (!selectedShotId || !workspace) return;
+            const shot = workspace.shots.find((s) => s.id === selectedShotId);
+            if (!shot) return;
+            const merged = shot.prompt ? `${shot.prompt}\n${promptText}` : promptText;
+            await handleSaveShot(selectedShotId, { prompt: merged });
+        },
+        [handleSaveShot, selectedShotId, workspace],
+    );
 
     return (
-        <div className="h-full overflow-y-auto bg-zinc-50/70 px-6 py-6 text-zinc-900">
-            <div className="mx-auto max-w-6xl space-y-6">
-                {/* 顶部工作台 Hero */}
-                <section className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs">
-                    <div className="flex flex-wrap items-start justify-between gap-4">
-                        <div className="space-y-2">
-                            <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700">
-                                <Sparkles className="h-3.5 w-3.5" />
-                                Muse 画布工作台 · 本地 SQLite + 内容寻址二开版
-                            </div>
-                            <h1 className="text-2xl font-semibold tracking-tight text-zinc-950">
-                                以本地项目为权威，一站式串联画布、分镜、定妆、混音与成片
-                            </h1>
-                            <p className="max-w-3xl text-sm leading-6 text-zinc-600">
-                                基于 MIT 协议开源无限画布内核升级：项目数据与二进制素材全部由本地 SQLite + SHA-256 内容寻址统一托管，模型通道采用单账号显式配置与可替换 Provider 适配层，任何批量额度消耗均需人工确认。
-                            </p>
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <Link
-                                to="/canvas"
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-800 hover:bg-zinc-50"
-                            >
-                                <Maximize2 className="h-3.5 w-3.5" />
-                                进入原生无限画布
-                            </Link>
-                            <a
-                                href="/py-console/"
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-800 hover:bg-zinc-50"
-                            >
-                                <ExternalLink className="h-3.5 w-3.5" />
-                                原生 P5 调度台
-                            </a>
+        <div className="h-screen w-screen flex flex-col overflow-hidden bg-[#f8fafc] text-slate-900">
+            <StudioTopBar
+                projects={projects}
+                activeProjectId={activeProjectId}
+                onSelectProject={handleSelectProject}
+                onCreateProject={() => setNewProjectModalOpen(true)}
+                centerMode={centerMode}
+                onChangeCenterMode={setCenterMode}
+                overview={overview}
+            />
+
+            <div className="flex-1 min-h-0 flex overflow-hidden relative">
+                {/* 左栏：WorkBuddy 对话与智能 5 模式导入 */}
+                <StudioChatPanel
+                    messages={activeMessages}
+                    sending={sendingIntake}
+                    confirmingMessageId={confirmingMessageId}
+                    aspectRatio={aspectRatio}
+                    onChangeAspectRatio={setAspectRatio}
+                    onSendIntake={handleSendIntake}
+                    onConfirmCard={handleConfirmCard}
+                    onClearChat={() =>
+                        setMessagesByProject((prev) => ({
+                            ...prev,
+                            [activeChatKey]: [buildWelcomeMessage(workspace)],
+                        }))
+                    }
+                    selectedShotId={selectedShotId}
+                    onApplyPromptToShot={handleApplyPromptToShot}
+                />
+
+                {/* 中栏：5 阶段可视流水线 / 一键切换无限画布 */}
+                <main className="flex-1 min-w-0 flex flex-col min-h-0 bg-[#f8fafc] relative">
+                    {toast && (
+                        <div
+                            className={`absolute top-3 right-4 z-40 flex items-center gap-2 px-3 py-2 rounded-lg border shadow-md text-xs font-medium transition-all ${
+                                toast.kind === "ok"
+                                    ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                                    : "bg-rose-50 border-rose-200 text-rose-800"
+                            }`}
+                        >
+                            {toast.kind === "ok" ? (
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                            ) : (
+                                <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
+                            )}
+                            <span>{toast.text}</span>
                             <button
-                                onClick={() => void load()}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+                                type="button"
+                                onClick={() => setToast(null)}
+                                className="ml-1 opacity-60 hover:opacity-100"
                             >
-                                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-                                刷新状态
+                                <X className="w-3 h-3" />
                             </button>
                         </div>
-                    </div>
+                    )}
 
-                    {/* 一句话快速开拍入口 */}
-                    <div className="mt-5 flex flex-col gap-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3 sm:flex-row sm:items-center">
-                        <input
-                            value={quickIdea}
-                            onChange={(e) => setQuickIdea(e.target.value)}
-                            placeholder="输入一句话创意（例如：雨夜赛博街角，女侦探林雾发现指向明天的加密怀表）..."
-                            className="flex-1 rounded-lg border border-zinc-200 bg-white px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-400 focus:outline-none"
-                        />
-                        <button
-                            onClick={() => void launchQuickPipeline()}
-                            disabled={launching}
-                            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-zinc-950 px-4 py-2.5 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-60"
-                        >
-                            <Wand2 className="h-4 w-4" />
-                            {launching ? "正在拆解剧本..." : "一句话启动创作编排"}
-                        </button>
-                    </div>
-                </section>
+                    <StudioPipelinePanel
+                        centerMode={centerMode}
+                        onChangeCenterMode={setCenterMode}
+                        workspace={workspace}
+                        loading={loadingWorkspace}
+                        focusedStage={focusedStage}
+                        onSelectStage={setFocusedStage}
+                        selectedShotId={selectedShotId}
+                        onSelectShot={setSelectedShotId}
+                        busyAction={busyAction}
+                        canvasRevision={canvasRevision}
+                        onSyncCanvas={handleSyncCanvas}
+                        onApproveGate={async (gate, scriptOverride) => {
+                            await runApproveGate(gate, scriptOverride);
+                        }}
+                        onGenerateCasting={async () => {
+                            await runGenerateCasting();
+                        }}
+                        onRunBatchImages={async () => {
+                            await runBatchImages();
+                        }}
+                        onRunBatchVideos={async () => {
+                            await runBatchVideos();
+                        }}
+                        onSaveShot={handleSaveShot}
+                        onAddShot={handleAddShot}
+                        onRegenerateShot={handleRegenerateShot}
+                        onToggleAssetLock={handleToggleAssetLock}
+                        onAssembleVideo={async (opts) => {
+                            await runAssembleVideo(opts);
+                        }}
+                    />
+                </main>
 
-                {/* 核心架构健康状态条 */}
-                <section className="grid grid-cols-1 gap-3 md:grid-cols-4">
-                    <div className="rounded-xl border border-zinc-200 bg-white p-4">
-                        <div className="flex items-center justify-between text-xs text-zinc-500">
-                            <span className="inline-flex items-center gap-1.5 font-medium text-zinc-700">
-                                <Database className="h-3.5 w-3.5 text-indigo-600" />
-                                本地 SQLite 权威库
-                            </span>
-                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">在线</span>
-                        </div>
-                        <div className="mt-2 text-lg font-semibold text-zinc-950">
-                            {overview?.stats.assets ?? 0} 资产 / {overview?.stats.tasks ?? 0} 任务
-                        </div>
-                        <div className="mt-0.5 text-xs text-zinc-500">StorageAdapter 统一接管，无双份漂移</div>
-                    </div>
-
-                    <div className="rounded-xl border border-zinc-200 bg-white p-4">
-                        <div className="flex items-center justify-between text-xs text-zinc-500">
-                            <span className="inline-flex items-center gap-1.5 font-medium text-zinc-700">
-                                <HardDrive className="h-3.5 w-3.5 text-emerald-600" />
-                                内容寻址存储 (CAS)
-                            </span>
-                            <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] text-zinc-700">SHA-256</span>
-                        </div>
-                        <div className="mt-2 text-lg font-semibold text-zinc-950">
-                            {overview?.cas.uniqueBlobs ?? 0} 对象 · {formatBytes(overview?.cas.uniqueBytes ?? 0)}
-                        </div>
-                        <div className="mt-0.5 text-xs text-zinc-500">同哈希自动去重，历史版本可追溯</div>
-                    </div>
-
-                    <Link to="/providers" className="group rounded-xl border border-zinc-200 bg-white p-4 transition hover:border-indigo-300">
-                        <div className="flex items-center justify-between text-xs text-zinc-500">
-                            <span className="inline-flex items-center gap-1.5 font-medium text-zinc-700">
-                                <Cpu className="h-3.5 w-3.5 text-violet-600" />
-                                模型 Provider 适配层
-                            </span>
-                            <span
-                                className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                                    overview?.capabilities.healthy
-                                        ? "bg-emerald-50 text-emerald-700"
-                                        : "bg-amber-50 text-amber-700"
-                                }`}
-                            >
-                                {overview?.provider.activeProviderId === "mock" ? "内置 Mock" : overview?.capabilities.healthy ? "已连通" : "只读降级"}
-                            </span>
-                        </div>
-                        <div className="mt-2 truncate text-base font-semibold text-zinc-950">
-                            {overview?.provider.activeProviderId === "mock" ? "内置离线 Mock Provider" : overview?.provider.name || "单账号兼容端点"}
-                        </div>
-                        <div className="mt-0.5 flex items-center justify-between text-xs text-zinc-500">
-                            <span>标签：{overview?.capabilities.imageTagFormat ?? "both"}</span>
-                            <span className="text-indigo-600 group-hover:underline">配置 / 探测 →</span>
-                        </div>
-                    </Link>
-
-                    <Link to="/video-studio" className="group rounded-xl border border-zinc-200 bg-white p-4 transition hover:border-rose-300">
-                        <div className="flex items-center justify-between text-xs text-zinc-500">
-                            <span className="inline-flex items-center gap-1.5 font-medium text-zinc-700">
-                                <ShieldCheck className="h-3.5 w-3.5 text-rose-600" />
-                                本地 FFmpeg 引擎
-                            </span>
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                                <CheckCircle2 className="h-3 w-3" />
-                                {overview?.ffmpeg.available ? "已就绪" : "缺失"}
-                            </span>
-                        </div>
-                        <div className="mt-2 truncate text-sm font-semibold text-zinc-950">
-                            ASS 中文字幕 + xfade + 闪避混音
-                        </div>
-                        <div className="mt-0.5 truncate text-xs text-zinc-500">
-                            {overview?.ffmpeg.ffmpegVersion?.split(" Copyright")[0] || "本地零上传音视频后期"}
-                        </div>
-                    </Link>
-                </section>
-
-                {/* 九大核心模块卡片 */}
-                <section className="space-y-3">
-                    <div className="flex items-center justify-between">
-                        <h2 className="inline-flex items-center gap-2 text-sm font-semibold text-zinc-800">
-                            <Layers className="h-4 w-4 text-indigo-600" />
-                            工作台核心模块（画布 + Python 后端统一集成）
-                        </h2>
-                        <Link to="/providers" className="text-xs font-medium text-indigo-600 hover:underline">
-                            查看 Provider 能力探测矩阵与单账号凭证设置 →
-                        </Link>
-                    </div>
-                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                        {modules.map((m) => {
-                            const Icon = m.icon;
-                            return (
-                                <Link
-                                    key={m.to}
-                                    to={m.to}
-                                    className="group flex flex-col justify-between rounded-2xl border border-zinc-200 bg-white p-5 transition hover:border-zinc-400 hover:shadow-sm"
-                                >
-                                    <div>
-                                        <div className="flex items-center justify-between gap-2">
-                                            <span className={`inline-flex h-9 w-9 items-center justify-center rounded-xl border ${m.accent}`}>
-                                                <Icon className="h-4 w-4" />
-                                            </span>
-                                            <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-[11px] font-medium text-zinc-700">
-                                                {m.tag}
-                                            </span>
-                                        </div>
-                                        <h3 className="mt-4 text-base font-semibold text-zinc-950">{m.title}</h3>
-                                        <p className="mt-1.5 text-xs leading-5 text-zinc-600">{m.desc}</p>
-                                    </div>
-                                    <div className="mt-4 inline-flex items-center gap-1 text-xs font-medium text-zinc-900 group-hover:text-indigo-600">
-                                        进入模块
-                                        <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-                                    </div>
-                                </Link>
-                            );
-                        })}
-                    </div>
-                </section>
+                {/* 右栏：4 标签项目资产抽屉 */}
+                <StudioAssetDrawer
+                    activeTab={assetTab}
+                    onChangeTab={setAssetTab}
+                    assets={workspace?.assets ?? []}
+                    projectAssetIds={workspace?.projectAssetIds ?? []}
+                    exportsList={workspace?.exports ?? []}
+                    activeProjectId={activeProjectId}
+                    selectedShotId={selectedShotId}
+                    onToggleLock={handleToggleAssetLock}
+                    onReuseAsset={handleReuseAsset}
+                    onUploadFiles={handleDrawerUploadFiles}
+                    uploading={uploadingDrawer}
+                />
             </div>
+
+            {/* 新建项目轻量弹窗 */}
+            {newProjectModalOpen && (
+                <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4">
+                    <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden">
+                        <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+                            <h3 className="text-sm font-semibold text-slate-900">新建短剧 / 视频项目</h3>
+                            <button
+                                type="button"
+                                onClick={() => setNewProjectModalOpen(false)}
+                                className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                            >
+                                <X className="w-4 h-4" />
+                            </button>
+                        </div>
+                        <form onSubmit={handleCreateProjectSubmit} className="p-5 space-y-3.5">
+                            <div>
+                                <label className="block text-xs font-medium text-slate-700 mb-1">项目名称</label>
+                                <input
+                                    type="text"
+                                    required
+                                    value={newProjectTitle}
+                                    onChange={(e) => setNewProjectTitle(e.target.value)}
+                                    placeholder="例如：霓虹暗潮 · 第一集"
+                                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-xs font-medium text-slate-700 mb-1">一句话梗概（可选）</label>
+                                <textarea
+                                    rows={2}
+                                    value={newProjectLogline}
+                                    onChange={(e) => setNewProjectLogline(e.target.value)}
+                                    placeholder="也可以留空，建好后直接在左侧对话框拖入剧本、分镜或素材包"
+                                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 resize-none"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-xs font-medium text-slate-700 mb-1">默认画幅</label>
+                                <div className="grid grid-cols-3 gap-2">
+                                    {(["9:16", "16:9", "1:1"] as const).map((ar) => (
+                                        <button
+                                            key={ar}
+                                            type="button"
+                                            onClick={() => setNewProjectAspect(ar)}
+                                            className={`py-1.5 rounded-lg border text-xs font-medium transition-colors ${
+                                                newProjectAspect === ar
+                                                    ? "bg-indigo-600 text-white border-indigo-600"
+                                                    : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                                            }`}
+                                        >
+                                            {ar === "9:16" ? "9:16 竖屏" : ar === "16:9" ? "16:9 横屏" : "1:1 方形"}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                            <div className="flex items-center justify-end gap-2 pt-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setNewProjectModalOpen(false)}
+                                    className="px-3.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                                >
+                                    取消
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={creatingProject || !newProjectTitle.trim()}
+                                    className="px-4 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700 disabled:opacity-50"
+                                >
+                                    {creatingProject ? "创建中..." : "创建并进入工作台"}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

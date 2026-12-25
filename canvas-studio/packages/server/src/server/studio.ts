@@ -18,6 +18,12 @@ import type { PromptLibraryService } from "../studio/prompts.js";
 import type { StoryboardService } from "../studio/storyboard.js";
 import { GateBlockedError, type AgentOrchestratorService } from "../studio/orchestrator.js";
 import type { SoundChannelService } from "../studio/audio.js";
+import {
+    IntakeSecurityError,
+    StudioIntakeService,
+    type IntakeFileInput,
+    type IntakeMode,
+} from "../studio/intake.js";
 import { checkFfmpegHealth } from "../video/ffmpeg.js";
 
 export interface StudioServices {
@@ -44,6 +50,12 @@ function handleStudioError(res: Response, error: unknown) {
         return void res.status(409).json({
             ok: false,
             error: { code: "GATE_BLOCKED", gate: error.gate, message: error.message },
+        });
+    }
+    if (error instanceof IntakeSecurityError) {
+        return void res.status(400).json({
+            ok: false,
+            error: { code: error.code, message: error.message },
         });
     }
     if (error instanceof ProviderError) {
@@ -84,6 +96,331 @@ async function sendFileWithRange(req: express.Request, res: Response, filePath: 
 export function mountStudio(app: Express, services: StudioServices) {
     const jsonParser = express.json({ limit: "60mb" });
     const { storage, providers, assets, prompts, storyboard, orchestrator, audio } = services;
+    const intake = new StudioIntakeService(storage, assets, storyboard, orchestrator, audio);
+
+    const readStreamLimited = async (req: express.Request, maxBytes: number): Promise<Buffer> => {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        for await (const chunk of req) {
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            total += buf.length;
+            if (total > maxBytes) {
+                throw new IntakeSecurityError("ZIP_BOMB_REJECTED", `上传体积超过上限（${Math.round(maxBytes / (1024 * 1024))}MB）。`);
+            }
+            chunks.push(buf);
+        }
+        return Buffer.concat(chunks);
+    };
+
+    // ─── 模块 0：WorkBuddy 智能 5 模式导入（支持 JSON 与 multipart/form-data） ────
+    app.post("/api/studio/intake", async (req, res) => {
+        try {
+            const contentType = String(req.headers["content-type"] ?? "");
+            let text = "";
+            let projectId: string | undefined;
+            let title: string | undefined;
+            let aspectRatio: "9:16" | "16:9" | "1:1" = "9:16";
+            let modeHint: IntakeMode | undefined;
+            const files: IntakeFileInput[] = [];
+
+            if (contentType.includes("multipart/form-data")) {
+                const rawBuf = await readStreamLimited(req, 120 * 1024 * 1024);
+                const webReq = new Request("http://local/api/studio/intake", {
+                    method: "POST",
+                    headers: { "content-type": contentType },
+                    body: new Uint8Array(rawBuf),
+                });
+                const form = await webReq.formData();
+                for (const [key, value] of form.entries()) {
+                    if (typeof value === "string") {
+                        const v = value.trim();
+                        if (!v) continue;
+                        if (key === "text" || key === "prompt" || key === "message") text = text ? `${text}\n${v}` : v;
+                        else if (key === "projectId") projectId = v;
+                        else if (key === "title") title = v;
+                        else if (key === "aspectRatio" && (v === "9:16" || v === "16:9" || v === "1:1")) aspectRatio = v;
+                        else if (key === "modeHint" && ["idea", "script", "storyboard", "assets", "project_zip"].includes(v)) {
+                            modeHint = v as IntakeMode;
+                        }
+                    } else {
+                        const ab = await value.arrayBuffer();
+                        files.push({
+                            filename: value.name || "uploaded.bin",
+                            mimeType: value.type || undefined,
+                            buffer: Buffer.from(ab),
+                        });
+                    }
+                }
+            } else {
+                await new Promise<void>((resolve, reject) => jsonParser(req, res, (err) => (err ? reject(err) : resolve())));
+                const parsed = z
+                    .object({
+                        text: z.string().optional(),
+                        projectId: z.string().trim().optional(),
+                        title: z.string().trim().max(120).optional(),
+                        aspectRatio: z.enum(["9:16", "16:9", "1:1"]).optional(),
+                        modeHint: z.enum(["idea", "script", "storyboard", "assets", "project_zip"]).optional(),
+                        files: z
+                            .array(
+                                z.object({
+                                    filename: z.string().min(1),
+                                    mimeType: z.string().optional(),
+                                    base64: z.string().optional(),
+                                    content: z.string().optional(),
+                                }),
+                            )
+                            .optional(),
+                    })
+                    .parse(req.body ?? {});
+                text = parsed.text ?? "";
+                projectId = parsed.projectId || undefined;
+                title = parsed.title || undefined;
+                aspectRatio = parsed.aspectRatio ?? "9:16";
+                modeHint = parsed.modeHint;
+                for (const f of parsed.files ?? []) {
+                    let buf: Buffer;
+                    if (typeof f.base64 === "string" && f.base64.length > 0) {
+                        const cleanB64 = f.base64.includes(",") ? f.base64.split(",").pop()! : f.base64;
+                        buf = Buffer.from(cleanB64, "base64");
+                    } else {
+                        buf = Buffer.from(f.content ?? "", "utf8");
+                    }
+                    files.push({ filename: f.filename, mimeType: f.mimeType, buffer: buf });
+                }
+            }
+
+            const result = await intake.processIntake({
+                text,
+                projectId,
+                title,
+                aspectRatio,
+                modeHint,
+                files,
+            });
+            res.status(201).json({ ok: true, ...result });
+        } catch (error) {
+            handleStudioError(res, error);
+        }
+    });
+
+    // ─── 三栏创作工作台聚合查询 + 单镜重试 + 资产一键复用 ───────────────────────
+    app.get("/api/studio/projects/:projectId/workspace", (req, res) => {
+        try {
+            const project = storyboard.getProject(req.params.projectId);
+            if (!project) {
+                return void res.status(404).json({ ok: false, error: { code: "PROJECT_NOT_FOUND", message: "项目不存在" } });
+            }
+            const pipelines = orchestrator.listPipelines().filter((p) => p.projectId === project.id);
+            const pipeline = pipelines[0] ?? null;
+            const shots = storyboard.listShots(project.id);
+            const tasks = providers.listTasks({ projectId: project.id, limit: 120 });
+            const allAssets = assets.listAssets();
+            const projectAssetIds = new Set<string>();
+            for (const c of project.memory.characters) if (c.assetId) projectAssetIds.add(c.assetId);
+            for (const s of project.memory.scenes) if (s.assetId) projectAssetIds.add(s.assetId);
+            for (const c of pipeline?.assetPlan?.characters ?? []) if (c.assetId) projectAssetIds.add(c.assetId);
+            for (const s of pipeline?.assetPlan?.scenes ?? []) if (s.assetId) projectAssetIds.add(s.assetId);
+            for (const sh of shots) {
+                for (const id of sh.characterAssetIds) projectAssetIds.add(id);
+                if (sh.sceneAssetId) projectAssetIds.add(sh.sceneAssetId);
+                if (sh.imageAssetId) projectAssetIds.add(sh.imageAssetId);
+                if (sh.videoAssetId) projectAssetIds.add(sh.videoAssetId);
+                if (sh.audioAssetId) projectAssetIds.add(sh.audioAssetId);
+            }
+            for (const a of allAssets) {
+                const metaProjectId = typeof a.metadata?.projectId === "string" ? a.metadata.projectId : undefined;
+                if (metaProjectId === project.id || a.tags.includes(`项目:${project.id}`)) {
+                    projectAssetIds.add(a.id);
+                }
+            }
+
+            const exportRows = storage.studioDb.db
+                .prepare("SELECT * FROM video_export_jobs ORDER BY created_at DESC LIMIT 30")
+                .all() as Array<Record<string, unknown>>;
+            const exportsList = exportRows.map((row) => {
+                const payload = JSON.parse(String(row.payload_json || "{}")) as Record<string, unknown>;
+                const id = String(row.id);
+                const status = String(row.status);
+                return {
+                    id,
+                    projectId: row.project_id ? String(row.project_id) : null,
+                    title: String(row.title),
+                    status,
+                    progress: Number(row.progress ?? 0),
+                    stage: String(row.stage ?? ""),
+                    format: String(payload.format ?? "mp4"),
+                    durationSec: typeof payload.durationSec === "number" ? payload.durationSec : null,
+                    outputSizeBytes: typeof payload.outputSizeBytes === "number" ? payload.outputSizeBytes : null,
+                    outputUrl: status === "completed" ? `/api/video/exports/${encodeURIComponent(id)}/file` : null,
+                    downloadUrl: status === "completed" ? `/api/video/exports/${encodeURIComponent(id)}/file?download=1` : null,
+                    createdAt: String(row.created_at),
+                };
+            });
+
+            res.json({
+                ok: true,
+                project,
+                pipeline,
+                shots,
+                tasks,
+                projectAssetIds: [...projectAssetIds],
+                assets: allAssets,
+                audioTracks: audio.listTracks(),
+                exports: exportsList,
+            });
+        } catch (error) {
+            handleStudioError(res, error);
+        }
+    });
+
+    app.post("/api/studio/projects/:projectId/shots/:shotId/regenerate", jsonParser, async (req, res) => {
+        try {
+            const project = storyboard.getProject(req.params.projectId);
+            if (!project) return void res.status(404).json({ ok: false, error: { code: "PROJECT_NOT_FOUND", message: "项目不存在" } });
+            const shot = storyboard.getShot(req.params.shotId);
+            if (!shot || shot.projectId !== project.id) {
+                return void res.status(404).json({ ok: false, error: { code: "SHOT_NOT_FOUND", message: "分镜不存在" } });
+            }
+            const { kind } = z.object({ kind: z.enum(["image", "video"]) }).parse(req.body ?? {});
+            const refIds =
+                kind === "video"
+                    ? [...(shot.imageAssetId ? [shot.imageAssetId] : []), ...shot.characterAssetIds, ...(shot.sceneAssetId ? [shot.sceneAssetId] : [])]
+                    : [...shot.characterAssetIds, ...(shot.sceneAssetId ? [shot.sceneAssetId] : [])];
+
+            const { task } = await providers.submitTask(
+                {
+                    idempotencyKey: `retry:${project.id}:${shot.id}:${kind}:${Date.now()}`,
+                    projectId: project.id,
+                    canvasProjectId: project.canvasProjectId,
+                    nodeId: shot.canvasNodeId,
+                    shotId: shot.id,
+                    kind,
+                    prompt: shot.prompt,
+                    params:
+                        kind === "video"
+                            ? { seconds: shot.durationSec, aspectRatio: shot.aspectRatio }
+                            : { aspectRatio: shot.aspectRatio, n: 1 },
+                    referenceAssetIds: refIds,
+                    resolveReferences: (ids) => assets.loadReferenceImages(ids),
+                    onBinaryOutput: async (items) => {
+                        const ids: string[] = [];
+                        for (const item of items) {
+                            const saved = await assets.saveAssetFromBuffer(item.buffer, item.mimeType, {
+                                category: kind === "video" ? "video" : "image",
+                                name: `E${shot.episode}S${shot.scene}-镜${shot.shot} ${kind === "video" ? "视频重抽" : "分镜重绘"}`,
+                                tags: [`项目:${project.id}`, kind === "video" ? "分镜视频" : "分镜图", "单镜重试"],
+                                prompt: item.prompt,
+                                references: refIds,
+                                sourceTaskId: item.taskId,
+                                sourceNote: `分镜 ${shot.title} 单镜重试`,
+                                metadata: { projectId: project.id, shotId: shot.id },
+                            });
+                            ids.push(saved.id);
+                            await storyboard.upsertShot(project.id, {
+                                ...shot,
+                                ...(kind === "video"
+                                    ? { videoAssetId: saved.id, status: "video_ready" as const }
+                                    : { imageAssetId: saved.id, status: shot.videoAssetId ? ("video_ready" as const) : ("image_ready" as const) }),
+                            });
+                        }
+                        return ids;
+                    },
+                },
+                { sync: true },
+            );
+            await storyboard.syncToCanvas(project.id);
+            res.json({ ok: true, shot: storyboard.getShot(shot.id), task });
+        } catch (error) {
+            handleStudioError(res, error);
+        }
+    });
+
+    app.post("/api/studio/projects/:projectId/attach-asset", jsonParser, async (req, res) => {
+        try {
+            const project = storyboard.getProject(req.params.projectId);
+            if (!project) return void res.status(404).json({ ok: false, error: { code: "PROJECT_NOT_FOUND", message: "项目不存在" } });
+            const parsed = z
+                .object({
+                    assetId: z.string().min(1),
+                    shotId: z.string().optional(),
+                })
+                .parse(req.body ?? {});
+            const asset = assets.getAsset(parsed.assetId);
+            if (!asset) return void res.status(404).json({ ok: false, error: { code: "ASSET_NOT_FOUND", message: "资产不存在" } });
+
+            const shots = storyboard.listShots(project.id);
+            let message = "";
+
+            if (asset.category === "character") {
+                const chars = [...project.memory.characters];
+                const existing = chars.find((c) => c.assetId === asset.id || c.name === asset.name);
+                if (existing) {
+                    existing.assetId = asset.id;
+                    existing.locked = asset.locked;
+                } else {
+                    chars.push({ name: asset.name, description: asset.prompt || `复用角色定妆：${asset.name}`, assetId: asset.id, locked: asset.locked });
+                }
+                storyboard.updateProjectMemory(project.id, { characters: chars });
+                const targetShots = parsed.shotId ? shots.filter((s) => s.id === parsed.shotId) : shots;
+                for (const s of targetShots) {
+                    const nextIds = [...new Set([...s.characterAssetIds, asset.id])];
+                    await storyboard.upsertShot(project.id, { ...s, characterAssetIds: nextIds });
+                }
+                message = `已将角色定妆「${asset.name}」绑定到${parsed.shotId ? "当前分镜" : `全部 ${targetShots.length} 条分镜`}。`;
+            } else if (asset.category === "scene") {
+                const scenes = [...project.memory.scenes];
+                if (!scenes.some((s) => s.assetId === asset.id)) {
+                    scenes.push({ name: asset.name, description: asset.prompt || `复用场景：${asset.name}`, assetId: asset.id });
+                }
+                storyboard.updateProjectMemory(project.id, { scenes });
+                const targetShots = parsed.shotId ? shots.filter((s) => s.id === parsed.shotId) : shots;
+                for (const s of targetShots) {
+                    await storyboard.upsertShot(project.id, { ...s, sceneAssetId: asset.id });
+                }
+                message = `已将场景「${asset.name}」绑定到项目分镜。`;
+            } else if (asset.category === "image" || asset.category === "video") {
+                const target = parsed.shotId
+                    ? shots.find((s) => s.id === parsed.shotId)
+                    : shots.find((s) => (asset.category === "video" ? !s.videoAssetId : !s.imageAssetId)) ?? shots[0];
+                if (target) {
+                    await storyboard.upsertShot(project.id, {
+                        ...target,
+                        ...(asset.category === "video"
+                            ? { videoAssetId: asset.id, status: "video_ready" as const }
+                            : { imageAssetId: asset.id, status: target.videoAssetId ? ("video_ready" as const) : ("image_ready" as const) }),
+                    });
+                    message = `已将「${asset.name}」应用到分镜「${target.title}」。`;
+                } else {
+                    await storyboard.upsertShot(project.id, {
+                        episode: 1,
+                        scene: 1,
+                        shot: 1,
+                        title: asset.name,
+                        prompt: asset.prompt || `复用资产「${asset.name}」`,
+                        aspectRatio: project.aspectRatio,
+                        ...(asset.category === "video"
+                            ? { videoAssetId: asset.id, status: "video_ready" as const }
+                            : { imageAssetId: asset.id, status: "image_ready" as const }),
+                    });
+                    message = `已基于「${asset.name}」新建分镜卡片。`;
+                }
+            } else if (asset.category === "bgm" || asset.category === "voice" || asset.category === "sfx" || asset.category === "ambience") {
+                const target = parsed.shotId ? shots.find((s) => s.id === parsed.shotId) : shots[0];
+                if (target) {
+                    await storyboard.upsertShot(project.id, { ...target, audioAssetId: asset.id });
+                }
+                message = `已将音频「${asset.name}」挂接到当前项目音轨。`;
+            } else {
+                await assets.insertIntoCanvas(asset.id, project.canvasProjectId);
+                message = `已将「${asset.name}」插入项目无限画布。`;
+            }
+
+            await storyboard.syncToCanvas(project.id);
+            res.json({ ok: true, message, shots: storyboard.listShots(project.id), project: storyboard.getProject(project.id) });
+        } catch (error) {
+            handleStudioError(res, error);
+        }
+    });
 
     // ─── 工作台总览状态 ────────────────────────────────────────────────────────
     app.get("/api/studio/overview", async (_req, res) => {
