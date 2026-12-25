@@ -13,6 +13,7 @@ import {
     ShieldCheck,
 } from "lucide-react";
 import AccountPoolPanel from "./channels-account-pool-panel";
+import ProxyPoolPanel from "./channels-proxy-pool-panel";
 
 interface ChannelCapabilities {
     multi_reference?: boolean;
@@ -106,7 +107,7 @@ export default function ChannelsSchedulerPage() {
     const [probing, setProbing] = useState(false);
     const [error, setError] = useState("");
     const [notice, setNotice] = useState("");
-    const [viewTab, setViewTab] = useState<"overview" | "accounts">("overview");
+    const [viewTab, setViewTab] = useState<"overview" | "accounts" | "proxies">("overview");
 
     // Dispatch simulator state
     const [multiRef, setMultiRef] = useState(false);
@@ -370,10 +371,26 @@ export default function ChannelsSchedulerPage() {
                             Muse2API
                         </span>
                     </button>
+                    <button
+                        type="button"
+                        onClick={() => setViewTab("proxies")}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
+                            viewTab === "proxies"
+                                ? "bg-zinc-900 text-white"
+                                : "text-zinc-600 hover:bg-zinc-100"
+                        }`}
+                    >
+                        代理池
+                        <span className="rounded-full border border-current/30 px-1.5 py-0.5 text-[10px] font-normal opacity-80">
+                            账号层出口
+                        </span>
+                    </button>
                 </div>
 
                 {viewTab === "accounts" ? (
                     <AccountPoolPanel channels={detail?.channels || []} />
+                ) : viewTab === "proxies" ? (
+                    <ProxyPoolPanel channels={detail?.channels || []} />
                 ) : (
                     <>
 

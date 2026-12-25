@@ -8,7 +8,13 @@ Queries a channel's local muse2api admin endpoints:
 Auth uses the channel's ``api_key_env`` environment variable (never stored,
 echoed, logged, or returned). All cookies, cookie headers, proxy credentials,
 passwords, tokens and API keys are stripped before returning display-safe
-fields only. Read-only: no mutations are ever sent.
+fields only.
+
+The read paths (``fetch_account_pool``) never mutate anything upstream. The
+only write path is ``import_accounts``, an explicit user-triggered passthrough
+to muse2api ``POST /admin/accounts`` (``batch`` lines + optional proxy): the
+pasted cookie text is forwarded verbatim and is never stored, logged, echoed
+in responses, or included in error messages.
 """
 import json
 import os
@@ -133,6 +139,9 @@ def _strip_proxy(value):
         except Exception:
             return None
     if isinstance(value, dict):
+        server = value.get("server") or value.get("url") or value.get("proxy")
+        if isinstance(server, str) and server.strip():
+            return _strip_proxy(server)
         out = {}
         for k, v in value.items():
             kl = str(k).lower()
@@ -446,4 +455,294 @@ def fetch_account_pool(channel, timeout=5.0, include_tasks=True, env=None):
         "accounts": accounts,
         "stats": stats,
         "tasks": tasks,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Batch account import passthrough (POST <admin_root>/admin/accounts)
+# ---------------------------------------------------------------------------
+
+MAX_BATCH_BYTES = 256 * 1024
+MAX_BATCH_LINES = 500
+
+
+class AccountImportError(Exception):
+    """Structured error for the account import passthrough (no secrets inside)."""
+
+    def __init__(self, status, category, message):
+        super().__init__(message)
+        self.status = status
+        self.category = category
+        self.message = message
+
+
+def _batch_lines(batch_text):
+    """Return (active_lines, comment_count) for a muse2api ``batch`` payload.
+
+    Only used for validation/counting; line contents are never logged or echoed.
+    """
+    active = []
+    comments = 0
+    for raw in str(batch_text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("#"):
+            comments += 1
+            continue
+        active.append(line)
+    return active, comments
+
+
+def _batch_secrets(batch_text):
+    """Collect cookie-ish substrings so upstream messages can be scrubbed."""
+    secrets = []
+    for line in _batch_lines(batch_text)[0]:
+        cookie = line.split("|", 1)[1].strip() if "|" in line else line
+        if len(cookie) >= 6:
+            secrets.append(cookie)
+        for part in cookie.split(";"):
+            part = part.strip()
+            if "=" in part and len(part) >= 6:
+                secrets.append(part)
+    # Longest first so partial overlaps are fully redacted
+    return sorted(set(secrets), key=len, reverse=True)[:200]
+
+
+def _scrub_batch_text(value, secrets=(), api_key=""):
+    s = str(value if value is not None else "")
+    for sec in secrets:
+        if sec and len(sec) >= 4:
+            s = s.replace(sec, "[redacted]")
+    s = _sanitize_string(s, api_key)
+    return _redact_key(s, api_key)
+
+
+def _batch_labels(batch_text):
+    """Derive display labels from ``label | cookie`` lines (never the cookie)."""
+    labels = []
+    for line in _batch_lines(batch_text)[0]:
+        if "|" in line:
+            label = line.split("|", 1)[0].strip()
+            if label and len(label) <= 80:
+                labels.append(label)
+    return labels[:MAX_BATCH_LINES]
+
+
+def _http_post_json(url, payload, headers, timeout):
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read()
+        try:
+            return resp.status, json.loads(raw or b"{}")
+        except json.JSONDecodeError:
+            return resp.status, {"raw": raw[:200].decode("utf-8", "replace")}
+
+
+def import_accounts(channel, batch_text, proxy=None, timeout=20.0, env=None):
+    """Passthrough batch account import to muse2api ``POST /admin/accounts``.
+
+    ``batch_text`` follows muse2api's ``batch`` format: one account per line as
+    ``label | cookie`` (label optional, ``#`` starts a comment). ``proxy`` is an
+    optional resolved proxy object ``{server, username, password}`` from the
+    local proxy pool. Cookie text is forwarded only; the response contains a
+    non-sensitive summary (added count, labels, essential_missing, warning).
+    """
+    env_map = env if env is not None else os.environ
+    base_url = _valid_base_url(channel.get("base_url"))
+    admin_root = _admin_root_of(base_url or "")
+    key_env = _valid_api_key_env(channel.get("api_key_env"))
+    invalid_key_env = bool(channel.get("api_key_env")) and key_env is None
+    api_key = env_map.get(key_env, "") if key_env else ""
+
+    if not isinstance(batch_text, str) or not batch_text.strip():
+        raise AccountImportError(400, "validation", "批量导入内容 batch 不能为空")
+    if "\x00" in batch_text:
+        raise AccountImportError(400, "validation", "批量导入内容包含非法空字节")
+    if len(batch_text.encode("utf-8")) > MAX_BATCH_BYTES:
+        raise AccountImportError(
+            413, "too_large", f"批量导入内容过大（上限 {MAX_BATCH_BYTES // 1024} KB）")
+    active_lines, comment_count = _batch_lines(batch_text)
+    if not active_lines:
+        raise AccountImportError(
+            400, "validation", "没有可导入的账号行（# 开头为注释，至少需要一行 标签 | cookie串）")
+    if len(active_lines) > MAX_BATCH_LINES:
+        raise AccountImportError(
+            400, "validation", f"单次最多导入 {MAX_BATCH_LINES} 个账号")
+
+    if not admin_root:
+        raise AccountImportError(
+            409, "CHANNEL_AUTH_NOT_CONFIGURED",
+            "渠道未配置有效 base_url（不得包含 userinfo、query 或 fragment）")
+    if invalid_key_env:
+        raise AccountImportError(
+            409, "CHANNEL_AUTH_NOT_CONFIGURED",
+            "渠道 api_key_env 无效：必须是环境变量名，不能填写明文密钥")
+    if not api_key:
+        raise AccountImportError(
+            409, "CHANNEL_AUTH_NOT_CONFIGURED",
+            f"渠道环境变量 {key_env or '(未设置 api_key_env)'} 为空；仅保存环境变量名，未发送任何鉴权请求。")
+
+    secrets = _batch_secrets(batch_text)
+    upstream_proxy = None
+    safe_proxy = None
+    if proxy:
+        server = str(proxy.get("server") or "").strip()
+        if not server:
+            raise AccountImportError(400, "validation", "代理对象缺少 server")
+        upstream_proxy = {"server": server}
+        if proxy.get("username"):
+            upstream_proxy["username"] = str(proxy["username"])
+        if proxy.get("password"):
+            upstream_proxy["password"] = str(proxy["password"])
+        safe_proxy = {
+            "id": proxy.get("id") or "",
+            "name": proxy.get("name") or "",
+            "server": server,
+            "username": str(proxy.get("username") or ""),
+            "has_password": bool(proxy.get("password")),
+        }
+
+    payload = {"batch": batch_text}
+    if upstream_proxy:
+        payload["proxy"] = upstream_proxy
+
+    headers = {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {api_key}",
+    }
+    url = f"{admin_root}/admin/accounts"
+    try:
+        status_code, raw_body = _http_post_json(url, payload, headers, timeout)
+    except urllib.error.HTTPError as exc:
+        code = exc.code
+        detail = ""
+        try:
+            err_raw = exc.read(4096) or b""
+            err_json = json.loads(err_raw or b"{}")
+            if isinstance(err_json, dict):
+                err_obj = err_json.get("error")
+                if isinstance(err_obj, dict):
+                    detail = str(err_obj.get("message") or "")
+                elif err_obj:
+                    detail = str(err_obj)
+                detail = detail or str(err_json.get("message") or err_json.get("detail") or "")
+            else:
+                detail = str(err_json)[:200]
+        except Exception:
+            detail = ""
+        detail = _scrub_batch_text(detail, secrets, api_key) if detail else ""
+        if code in (401, 403):
+            raise AccountImportError(
+                502, "UPSTREAM_AUTH_FAILED",
+                f"上游管理员接口鉴权失败（HTTP {code}），请检查环境变量 {key_env} 对应的密钥是否有效。")
+        if code in (400, 422):
+            raise AccountImportError(
+                400, "UPSTREAM_REJECTED",
+                "muse2api 拒绝了该批次：" + (detail or f"HTTP {code}"))
+        if code == 409:
+            raise AccountImportError(
+                409, "UPSTREAM_CONFLICT",
+                "muse2api 报告冲突：" + (detail or "HTTP 409"))
+        if code == 429:
+            raise AccountImportError(
+                429, "UPSTREAM_RATE_LIMITED",
+                "muse2api 限流（HTTP 429），请稍后重试。")
+        raise AccountImportError(
+            502, "UPSTREAM_ERROR",
+            f"muse2api 导入接口返回 HTTP {code}" + (f"：{detail}" if detail else ""))
+    except (urllib.error.URLError, socket.timeout, TimeoutError, OSError) as exc:
+        raise AccountImportError(
+            502, "UPSTREAM_UNREACHABLE",
+            f"上游不可达或超时：{type(exc).__name__}（未保存任何账号）")
+    except AccountImportError:
+        raise
+    except Exception as exc:  # pragma: no cover - defensive
+        raise AccountImportError(
+            502, "UPSTREAM_ERROR", f"导入请求失败：{type(exc).__name__}")
+
+    raw = raw_body if isinstance(raw_body, dict) else {}
+    accounts_in = raw.get("accounts") if isinstance(raw.get("accounts"), list) else []
+    added_field = raw.get("added")
+    if isinstance(added_field, list):
+        added_count = len(added_field)
+    elif isinstance(added_field, (int, float)):
+        added_count = int(added_field)
+    else:
+        added_count = len(accounts_in)
+
+    # Labels: prefer upstream labels, then sanitized account labels, then parsed input labels
+    labels = []
+    raw_labels = raw.get("labels")
+    if isinstance(raw_labels, list):
+        for item in raw_labels[:MAX_BATCH_LINES]:
+            text = _scrub_batch_text(item, secrets, api_key)
+            if text:
+                labels.append(text[:80])
+    if not labels:
+        for item in accounts_in[:MAX_BATCH_LINES]:
+            if isinstance(item, dict):
+                text = _scrub_batch_text(item.get("label") or item.get("name") or "", secrets, api_key)
+                if text:
+                    labels.append(text[:80])
+    if not labels and added_count:
+        labels = [_scrub_batch_text(x, secrets, api_key)[:80] for x in _batch_labels(batch_text)]
+
+    account_ids = []
+    for item in accounts_in[:MAX_BATCH_LINES]:
+        if isinstance(item, dict) and item.get("id") is not None:
+            account_ids.append(_scrub_batch_text(item.get("id"), secrets, api_key)[:80])
+
+    essential_missing = raw.get("essential_missing")
+    if essential_missing is None:
+        essential_missing = raw.get("missing")
+    if isinstance(essential_missing, list):
+        essential_missing = [
+            _scrub_batch_text(x, secrets, api_key)[:120]
+            for x in essential_missing[:50]
+            if str(x).strip()
+        ]
+    elif essential_missing:
+        essential_missing = _scrub_batch_text(essential_missing, secrets, api_key)[:200]
+    else:
+        essential_missing = []
+
+    warning = raw.get("warning") or raw.get("warnings") or raw.get("message") or ""
+    if isinstance(warning, list):
+        warning = "；".join(_scrub_batch_text(x, secrets, api_key) for x in warning[:10])
+    elif warning:
+        warning = _scrub_batch_text(warning, secrets, api_key)
+
+    ok_flag = raw.get("ok")
+    if ok_flag is False:
+        raise AccountImportError(
+            502, "UPSTREAM_ERROR",
+            "muse2api 未确认导入成功" + (f"：{warning}" if warning else ""))
+
+    sanitized_accounts = []
+    for item in accounts_in[:100]:
+        clean = sanitize_account(item, api_key)
+        if clean is not None:
+            sanitized_accounts.append(clean)
+
+    return {
+        "ok": True,
+        "channel_id": channel.get("id"),
+        "channel_name": channel.get("name"),
+        "admin_root": admin_root,
+        "api_key_env": key_env or "",
+        "upstream_http_status": status_code,
+        "submitted_lines": len(active_lines),
+        "comment_lines": comment_count,
+        "added": added_count,
+        "labels": labels,
+        "account_ids": account_ids,
+        "accounts": sanitized_accounts,
+        "essential_missing": essential_missing,
+        "warning": warning,
+        "proxy": safe_proxy,
+        "imported_at": time.time(),
+        "note": "Cookie 文本仅透传给 muse2api POST /admin/accounts，不落库、不写日志、不在响应中回显；此处只返回非敏感摘要。",
     }

@@ -66,6 +66,18 @@ python3 p2/import_awesome_muse.py --dry-run           # 仅预览变更
 - **抽卡版本管理**：新增 SQLite 表 `character_versions`，每次定妆生成/重抽/上传都新增版本并记录版本号、图片资产、视角、设定卡快照、实际使用提示词、时间、是否主锚点与状态（`candidate` 待选 / `locked` 已锁版 / `eliminated` 已淘汰），不覆盖旧版本。`POST .../versions/:versionId/eliminate` 淘汰坏版本（保留记录，已淘汰版本不可设为主锚点）、`POST .../versions/:versionId/restore` 恢复；锁版后引用它的分镜在 `GET /api/studio/projects/:projectId/workspace` 的 `shotCharacterVersions` 与重抽响应的 `characterVersionRefs` 中返回引用版本（如 `林晚 v1·已锁版`），流水线分镜卡片显示「引用版本 @Image1 林晚 v1·已锁版」。
 - **验证方式**：`packages/server/src/studio/character-design.test.ts` 覆盖设定卡拼装与锁定引用、三视图/主锚点、统一排序函数在各路径一致、版本历史与锁版/淘汰/恢复/上传替换、仅名字草稿拦截；未使用真实 Muse 账号 Cookie，定妆图由内置 Mock Provider 生成占位图完成全链路验证（Node 36 项测试、Python 290 项测试全部通过）。
 
+## 代理线路池与批量导入账号（muse2api 账号层出口）
+
+工作台只负责线路管理、连通性实测与按号固定绑定，不修改 muse2api 的轮询逻辑；代理出口落在 muse2api 的账号层（`GET /admin/accounts`、`PATCH /admin/accounts/{aid}`）。全部实现为本地 SQLite + 标准库，无新增第三方依赖：
+
+- **代理池（`/channels` →「代理池 账号层出口」）**：`channels/proxy_pool.py` 在渠道库新增 `proxy_pool` 表，保存名称、协议（HTTP / SOCKS5 / SOCKS5H）、host、port、用户名、密码、健康状态（`ok` / `failed` / `untested`）、最近实测出口 IP / 国家地区 / 延迟与最近测试时间。密码用本机 `data_dir/proxy_vault.key`（0600 权限，首次自动生成）做 HMAC-SHA256 CTR 加密 + MAC 校验后落库，任何接口只返回 `has_password` 与用户名，绝不回显明文。
+- **多格式批量导入**：`parse_proxy_line` 自动识别 `host:port:user:pass`、`host:port`、`user:pass@host:port`、`http://...`、`socks5://...`、`socks5h://...`、`http://user:pass@host:port`，每行可用 `#` 备注或整行注释。VLESS / Trojan / Hysteria2 / Shadowsocks 与机场订阅链接不会被解析，界面明确提示先在本机用 xray / sing-box 转为本地 SOCKS5 或 HTTP 入口（如 `socks5://127.0.0.1:1080`）再导入。
+- **SSRF 校验**：`validate_proxy_target` 拒绝非法 host / port，并拦截回环、私网、链路本地与云元数据地址（如 `169.254.169.254`）以及任意内网段扫描；仅当显式勾选「允许本地回环入口」时放行 `127.0.0.1` / `localhost` 并在线路上标注「本地入口」。
+- **真实连通性测试**：服务端实际经该代理（HTTP `CONNECT` 或 SOCKS5 握手）请求公网 IP 查询接口（默认 `https://ipinfo.io/json`，可用环境变量 `MUSE_PROXY_IP_ECHO_URL` 覆盖为自建/内网回显地址），超时可控，返回真实出口 IP、国家 / 地区 / 城市与耗时并落库健康状态；支持单条测试与并发批量测试（`POST /api/ext/channels/:cid/proxy-pool/test`，`proxyIds` 可选）。
+- **按号固定绑定（不轮换）**：复用只读账号池读取 muse2api 账号 `id` / 标签（不暴露 Cookie）；绑定调用 `POST /api/ext/channels/:cid/proxy-pool/bind`，由后端用渠道的 `api_key_env` 环境变量名取密钥并 `PATCH /admin/accounts/{aid}` 提交 `{"proxy": {"server": "http://host:port", "username": "...", "password": "..."}}`，解绑提交 `{"proxy": null}`；密钥只在请求时从环境变量读取，不落库不回显。一条线路固定绑一个账号，同一线路再次绑定其它账号会提示并需先解绑，不做按请求轮换；已绑定线路在账号池卡片中显示线路名、出口 IP、国家地区、延迟与健康状态。
+- **批量导入账号（唯一写入动作）**：`/channels` →「账号池（只读）」页签页头新增「批量导入账号」按钮。弹窗粘贴多行文本，格式与 muse2api `POST /admin/accounts` 的 `batch` 一致（每行 `标签 | cookie串`，标签可省略，`#` 开头为注释），可选从代理池选一条线路（或现场粘贴一条新线路，按代理池规则校验并先入库，测试连通后才可用于导入）。后端 `POST /api/ext/channels/:cid/account-import` 只做透传：用 `api_key_env` 鉴权调用上游，请求体仅含 `batch` 与可选 `proxy` 对象；Cookie 文本不写入 SQLite、不写日志、不回显，响应只返回 `added` 数量、标签列表、`account_ids`、`essential_missing`、`warning` 等非敏感摘要（上游错误信息中的 Cookie 片段也会被替换为 `[redacted]`），导入成功后自动刷新账号列表。账号池页签其余部分仍保持只读，只有这个导入动作会写入 muse2api。
+- **验证方式**：`channels/test_proxy_pool.py`（24 项：多格式解析、密码加密与不回显、SSRF 校验、真实经本地 HTTP CONNECT 代理测试、并发批量测试、健康状态落库、绑定 / 解绑 PATCH 调用与错误处理、同线路重复绑定提示）与 `channels/test_account_import.py`（22 项：透传请求构造与鉴权、响应摘要、Cookie 不回显 / 不落库 / 不进日志、上游错误脱敏、状态码映射、参数校验、代理线路解析与 `proxyId` 绑定、mock 渠道端到端）全部通过；界面用内置 mock 渠道（`channels/mock_channel.py` 支持 `PATCH /admin/accounts/{aid}` 与 `POST /admin/accounts`）与本地演示 HTTP 代理实测，均为合成数据，未使用真实 Muse 账号 Cookie。
+
 ## 界面效果图
 
 以下均为本地运行统一工作台（`./start.sh`，`http://127.0.0.1:17371`）在 1440×900 桌面视口下的实景截图（mock 模式）：
@@ -119,6 +131,18 @@ python3 p2/import_awesome_muse.py --dry-run           # 仅预览变更
 ![三视图定妆板与抽卡版本历史](docs/images/character-turnaround-versions.png)
 
 ![分镜引用版本与统一参考顺序](docs/images/character-shot-ref-version.png)
+
+### 3.4 代理线路池与批量导入账号（`/channels`）
+
+「代理池 账号层出口」页签：左侧批量导入线路（含格式说明、VLESS/Trojan/Hysteria2/订阅转换提示与本地回环入口开关），右侧把线路固定绑定到账号池中的 muse2api 账号；下方线路卡片展示协议、加密凭据状态、实测出口 IP / 国家地区 / 延迟、健康徽标与绑定账号，支持单条 / 批量测试、绑定与解绑。账号池页签每张账号卡片展示绑定的代理线路（出口 IP、国家地区、延迟与健康状态），页头「批量导入账号」弹窗支持粘贴多行 `标签 | cookie串` 并附带一条代理线路，导入后只显示非敏感摘要：
+
+![代理线路池面板](docs/images/proxy-pool-panel.png)
+
+![代理线路列表、出口 IP 与健康状态](docs/images/proxy-pool-lines.png)
+
+![账号池卡片展示绑定线路](docs/images/account-pool-bound-proxy.png)
+
+![批量导入账号弹窗与导入摘要](docs/images/account-import-modal.png)
 
 ### 4. 短剧工具箱与 PIL 封面生成（`/toolbox`）
 

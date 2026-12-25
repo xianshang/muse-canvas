@@ -3,9 +3,12 @@ import {
     AlertTriangle,
     CheckCircle2,
     Clock,
+    Link2,
     RefreshCw,
     ShieldCheck,
+    Upload,
     UserRound,
+    X,
 } from "lucide-react";
 
 interface PoolChannel {
@@ -73,6 +76,49 @@ interface AccountPoolResponse {
     policy_note?: string;
 }
 
+interface ProxyLine {
+    id: string;
+    name: string;
+    protocol: string;
+    server: string;
+    health: string;
+    exit_ip: string;
+    country: string;
+    region: string;
+    latency_ms: number | null;
+    last_test_at: number | null;
+    bound_account_id: string;
+    bound_account_label: string;
+    bound_channel_id: string;
+    bound_channel_name: string;
+}
+
+interface ProxyPoolResponse {
+    ok: boolean;
+    proxies: ProxyLine[];
+}
+
+interface AccountImportResult {
+    ok: boolean;
+    channel_id: string;
+    upstream_http_status: number;
+    submitted_lines: number;
+    comment_lines: number;
+    added: number;
+    labels: string[];
+    account_ids: string[];
+    essential_missing: string[] | string;
+    warning: string;
+    proxy: { id: string; name: string; server: string; username: string; has_password: boolean } | null;
+    note?: string;
+}
+
+const PROXY_HEALTH_BADGES: Record<string, { label: string; cls: string }> = {
+    ok: { label: "健康", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+    failed: { label: "不可用", cls: "bg-rose-50 text-rose-700 border-rose-200" },
+    untested: { label: "未测试", cls: "bg-zinc-100 text-zinc-600 border-zinc-300" },
+};
+
 const DISPLAY_STATUS_BADGES: Record<string, { label: string; cls: string }> = {
     available: { label: "可用", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
     busy: { label: "忙碌", cls: "bg-amber-50 text-amber-700 border-amber-200" },
@@ -128,6 +174,15 @@ export default function AccountPoolPanel({ channels }: { channels: PoolChannel[]
     const [loading, setLoading] = useState<Record<string, boolean>>({});
     const [loaded, setLoaded] = useState<Record<string, boolean>>({});
     const [errors, setErrors] = useState<Record<string, string>>({});
+    const [proxyLines, setProxyLines] = useState<ProxyLine[]>([]);
+    const [showImport, setShowImport] = useState(false);
+    const [importText, setImportText] = useState("");
+    const [importProxyId, setImportProxyId] = useState("");
+    const [importProxyText, setImportProxyText] = useState("");
+    const [importAllowLocal, setImportAllowLocal] = useState(false);
+    const [importing, setImporting] = useState(false);
+    const [importError, setImportError] = useState("");
+    const [importResult, setImportResult] = useState<AccountImportResult | null>(null);
 
     const activeId = selectedId || channels[0]?.id || "";
 
@@ -137,27 +192,46 @@ export default function AccountPoolPanel({ channels }: { channels: PoolChannel[]
         }
     }, [channels, selectedId]);
 
-    const loadPool = useCallback(async (channelId: string) => {
-        if (!channelId) return;
-        setLoading((prev) => ({ ...prev, [channelId]: true }));
-        setErrors((prev) => ({ ...prev, [channelId]: "" }));
+    const loadProxyLines = useCallback(async () => {
         try {
-            const res = await fetch(`/api/muse-py/ext/channels/${encodeURIComponent(channelId)}/account-pool`);
-            const data = await res.json();
-            if (!res.ok) {
-                throw new Error(data?.error?.message || `HTTP ${res.status}`);
+            const res = await fetch("/api/muse-py/ext/channels/proxy-pool");
+            if (!res.ok) return;
+            const data = (await res.json()) as ProxyPoolResponse;
+            if (Array.isArray(data?.proxies)) {
+                setProxyLines(data.proxies);
             }
-            setPool((prev) => ({ ...prev, [channelId]: data as AccountPoolResponse }));
-        } catch (err) {
-            setErrors((prev) => ({
-                ...prev,
-                [channelId]: err instanceof Error ? err.message : String(err),
-            }));
-        } finally {
-            setLoading((prev) => ({ ...prev, [channelId]: false }));
-            setLoaded((prev) => ({ ...prev, [channelId]: true }));
+        } catch {
+            // 代理池为辅助展示，读取失败不影响账号池只读视图
         }
     }, []);
+
+    const loadPool = useCallback(
+        async (channelId: string) => {
+            if (!channelId) return;
+            setLoading((prev) => ({ ...prev, [channelId]: true }));
+            setErrors((prev) => ({ ...prev, [channelId]: "" }));
+            void loadProxyLines();
+            try {
+                const res = await fetch(
+                    `/api/muse-py/ext/channels/${encodeURIComponent(channelId)}/account-pool`,
+                );
+                const data = await res.json();
+                if (!res.ok) {
+                    throw new Error(data?.error?.message || `HTTP ${res.status}`);
+                }
+                setPool((prev) => ({ ...prev, [channelId]: data as AccountPoolResponse }));
+            } catch (err) {
+                setErrors((prev) => ({
+                    ...prev,
+                    [channelId]: err instanceof Error ? err.message : String(err),
+                }));
+            } finally {
+                setLoading((prev) => ({ ...prev, [channelId]: false }));
+                setLoaded((prev) => ({ ...prev, [channelId]: true }));
+            }
+        },
+        [loadProxyLines],
+    );
 
     useEffect(() => {
         if (activeId && !loaded[activeId] && !loading[activeId]) {
@@ -165,11 +239,55 @@ export default function AccountPoolPanel({ channels }: { channels: PoolChannel[]
         }
     }, [activeId, loaded, loading, loadPool]);
 
+    const handleAccountImport = async () => {
+        if (!activeId) return;
+        if (!importText.trim()) {
+            setImportError("请先粘贴至少一行账号（每行 标签 | cookie串）");
+            return;
+        }
+        setImporting(true);
+        setImportError("");
+        setImportResult(null);
+        try {
+            const res = await fetch(
+                `/api/muse-py/ext/channels/${encodeURIComponent(activeId)}/account-import`,
+                {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        batch: importText,
+                        proxyId: importProxyId || undefined,
+                        proxyText: importProxyId ? undefined : importProxyText.trim() || undefined,
+                        allowLocal: importAllowLocal,
+                    }),
+                },
+            );
+            const data = await res.json();
+            if (!res.ok) {
+                throw new Error(data?.error?.message || `HTTP ${res.status}`);
+            }
+            setImportResult(data as AccountImportResult);
+            setImportText("");
+            setImportProxyText("");
+            void loadPool(activeId);
+        } catch (err) {
+            setImportError(err instanceof Error ? err.message : String(err));
+        } finally {
+            setImporting(false);
+        }
+    };
+
     const current = activeId ? pool[activeId] : undefined;
     const isLoading = activeId ? Boolean(loading[activeId]) : false;
     const errText = activeId ? errors[activeId] : "";
     const accounts = current?.accounts || [];
     const tasks = current?.tasks || [];
+    const proxyByAccount: Record<string, ProxyLine> = {};
+    for (const line of proxyLines) {
+        if (line.bound_account_id && line.bound_channel_id === activeId) {
+            proxyByAccount[line.bound_account_id] = line;
+        }
+    }
     const statusInfo = current
         ? POOL_STATUS_BANNER[current.status] || {
               label: current.status,
@@ -190,19 +308,35 @@ export default function AccountPoolPanel({ channels }: { channels: PoolChannel[]
                             <code>GET /admin/tasks</code>；密钥只按渠道 <code>api_key_env</code>{" "}
                             环境变量名读取，不落盘、不回显、不写日志。响应已强制剥离{" "}
                             <code>cookies</code>、<code>cookie_header</code>、<code>proxy</code>{" "}
-                            凭据、密码、Token 等敏感字段。本页不提供任何启停、切号或轮换操作。
+                            凭据、密码、Token 等敏感字段。本页其余部分只读，不提供启停、切号或轮换；唯一写入动作是显式的「批量导入账号」（透传 muse2api{" "}
+                            <code>POST /admin/accounts</code>，Cookie 不落库、不回显）。
                         </p>
                     </div>
                 </div>
-                <button
-                    type="button"
-                    onClick={() => activeId && void loadPool(activeId)}
-                    disabled={!activeId || isLoading}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 shadow-xs hover:bg-zinc-50 disabled:opacity-50"
-                >
-                    <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} />
-                    刷新账号池
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setShowImport(true);
+                            setImportError("");
+                            setImportResult(null);
+                        }}
+                        disabled={!activeId}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-sm font-medium text-indigo-700 shadow-xs hover:bg-indigo-50 disabled:opacity-50"
+                    >
+                        <Upload className="h-4 w-4" />
+                        批量导入账号
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => activeId && void loadPool(activeId)}
+                        disabled={!activeId || isLoading}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 shadow-xs hover:bg-zinc-50 disabled:opacity-50"
+                    >
+                        <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} />
+                        刷新账号池
+                    </button>
+                </div>
             </div>
 
             {/* Channel selector */}
@@ -336,6 +470,10 @@ export default function AccountPoolPanel({ channels }: { channels: PoolChannel[]
                                 typeof acc.weekly_used_pct === "number"
                                     ? Math.max(0, Math.min(100, acc.weekly_used_pct))
                                     : null;
+                            const boundLine = proxyByAccount[acc.id];
+                            const proxyBadge = boundLine
+                                ? PROXY_HEALTH_BADGES[boundLine.health] || PROXY_HEALTH_BADGES.untested
+                                : null;
                             const hasCooldown =
                                 acc.video_cooldown_until !== null &&
                                 acc.video_cooldown_until !== undefined &&
@@ -469,7 +607,7 @@ export default function AccountPoolPanel({ channels }: { channels: PoolChannel[]
                                         </div>
                                     </div>
 
-                                    {(acc.busy || acc.current_task_id || acc.proxy_host) && (
+                                    {(acc.busy || acc.current_task_id) && (
                                         <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
                                             {acc.busy && (
                                                 <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-700">
@@ -481,13 +619,75 @@ export default function AccountPoolPanel({ channels }: { channels: PoolChannel[]
                                                     当前任务：{acc.current_task_id}
                                                 </span>
                                             )}
-                                            {acc.proxy_host && (
-                                                <span className="font-mono">
-                                                    代理主机：{acc.proxy_host}
-                                                </span>
-                                            )}
                                         </div>
                                     )}
+
+                                    {/* Bound proxy line (local proxy pool, keyed by channel + account id) */}
+                                    <div className="mt-3 rounded-lg border border-zinc-100 bg-zinc-50/70 px-2.5 py-2 text-xs">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="flex items-center gap-1 font-medium text-zinc-600">
+                                                <Link2 className="h-3.5 w-3.5" />
+                                                代理线路（账号层固定出口）
+                                            </span>
+                                            {boundLine && proxyBadge ? (
+                                                <span
+                                                    className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${proxyBadge.cls}`}
+                                                >
+                                                    {proxyBadge.label}
+                                                </span>
+                                            ) : (
+                                                <span className="text-[11px] text-zinc-400">未绑定线路</span>
+                                            )}
+                                        </div>
+                                        {boundLine ? (
+                                            <div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] text-zinc-600 sm:grid-cols-4">
+                                                <div className="min-w-0">
+                                                    <div className="text-zinc-400">线路</div>
+                                                    <div className="truncate font-medium text-zinc-800">
+                                                        {boundLine.name}
+                                                    </div>
+                                                    <div className="truncate font-mono text-[10px] text-zinc-400">
+                                                        {boundLine.server}
+                                                    </div>
+                                                </div>
+                                                <div className="min-w-0">
+                                                    <div className="text-zinc-400">出口 IP</div>
+                                                    <div className="truncate font-mono font-medium text-zinc-800">
+                                                        {boundLine.exit_ip || "—"}
+                                                    </div>
+                                                </div>
+                                                <div className="min-w-0">
+                                                    <div className="text-zinc-400">国家 / 地区</div>
+                                                    <div className="truncate font-medium text-zinc-800">
+                                                        {[boundLine.country, boundLine.region]
+                                                            .filter(Boolean)
+                                                            .join(" · ") || "—"}
+                                                    </div>
+                                                </div>
+                                                <div className="min-w-0">
+                                                    <div className="text-zinc-400">延迟 / 最近测试</div>
+                                                    <div className="truncate font-medium text-zinc-800">
+                                                        {boundLine.latency_ms !== null
+                                                            ? `${boundLine.latency_ms} ms`
+                                                            : "—"}{" "}
+                                                        · {fmtRelative(boundLine.last_test_at)}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <div className="mt-1 text-[11px] leading-relaxed text-zinc-500">
+                                                {acc.proxy_host ? (
+                                                    <>
+                                                        上游账号已配置代理：
+                                                        <span className="font-mono">{acc.proxy_host}</span>
+                                                        （未在工作台代理池登记）
+                                                    </>
+                                                ) : (
+                                                    "该账号当前直连（未配置代理出口）；可在「代理池」页签绑定一条固定线路。"
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
                                 </div>
                             );
                         })}
@@ -580,6 +780,203 @@ export default function AccountPoolPanel({ channels }: { channels: PoolChannel[]
                         </div>
                     )}
                 </>
+            )}
+
+            {showImport && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+                    <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-5 shadow-xl">
+                        <div className="flex items-start justify-between gap-3">
+                            <div>
+                                <h3 className="text-base font-semibold text-zinc-900">
+                                    批量导入账号（写入 muse2api）
+                                </h3>
+                                <p className="mt-1 text-xs text-zinc-500">
+                                    渠道{" "}
+                                    <span className="font-medium text-zinc-700">
+                                        {activeId} · {channels.find((c) => c.id === activeId)?.name || "—"}
+                                    </span>
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowImport(false)}
+                                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
+                                aria-label="关闭"
+                            >
+                                <X className="h-4 w-4" />
+                            </button>
+                        </div>
+
+                        <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-[11px] leading-relaxed text-amber-900">
+                            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                            <span>
+                                账号池页签其余部分仍是只读，<b>只有这个导入动作</b>会写入 muse2api（
+                                <code>POST /admin/accounts</code>）。Cookie 文本只透传给本渠道 muse2api，
+                                <b>不落库、不写日志、不回显</b>；响应只返回 added 数量、标签、essential_missing、warning
+                                等非敏感摘要。
+                            </span>
+                        </div>
+
+                        <div className="mt-4">
+                            <label className="text-xs font-medium text-zinc-600">
+                                批量文本（每行 <code>标签 | cookie串</code>，标签可省略；<code>#</code> 开头为注释）
+                            </label>
+                            <textarea
+                                value={importText}
+                                onChange={(e) => setImportText(e.target.value)}
+                                rows={7}
+                                spellCheck={false}
+                                placeholder={"# 注释行，可留空行\n合成账号 A | sid=...; token=...\n合成账号 B | sid=...; token=..."}
+                                className="mt-1 w-full rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 font-mono text-xs text-zinc-800 outline-none focus:border-indigo-300 focus:bg-white"
+                            />
+                        </div>
+
+                        <div className="mt-3 grid grid-cols-1 gap-3">
+                            <div>
+                                <label className="text-xs font-medium text-zinc-600">
+                                    附带代理线路（可选，作为该批次 <code>proxy</code> 对象）
+                                </label>
+                                <select
+                                    value={importProxyId}
+                                    onChange={(e) => setImportProxyId(e.target.value)}
+                                    className="mt-1 w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-2 text-xs text-zinc-800 outline-none focus:border-indigo-300"
+                                >
+                                    <option value="">不附带代理（使用 muse2api 默认）</option>
+                                    {proxyLines.map((line) => (
+                                        <option
+                                            key={line.id}
+                                            value={line.id}
+                                            disabled={Boolean(line.bound_account_id)}
+                                        >
+                                            {line.name} · {line.server} ·{" "}
+                                            {line.health === "ok" ? "健康" : line.health === "failed" ? "不可用" : "未测试"}
+                                            {line.bound_account_id
+                                                ? ` · 已绑定 ${line.bound_account_label || line.bound_account_id}`
+                                                : ""}
+                                        </option>
+                                    ))}
+                                </select>
+                                {proxyLines.length === 0 && (
+                                    <p className="mt-1 text-[11px] text-zinc-400">
+                                        代理池暂无线路，可留空或在下方粘贴一条新线路。
+                                    </p>
+                                )}
+                            </div>
+                            {!importProxyId && (
+                                <div>
+                                    <label className="text-xs font-medium text-zinc-600">
+                                        或粘贴一条新线路（可选，先按代理池规则校验并入库）
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={importProxyText}
+                                        onChange={(e) => setImportProxyText(e.target.value)}
+                                        spellCheck={false}
+                                        placeholder="http://user:pass@host:port # 备注 或 socks5://host:port"
+                                        className="mt-1 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-2 font-mono text-xs text-zinc-800 outline-none focus:border-indigo-300 focus:bg-white"
+                                    />
+                                    <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-zinc-600">
+                                        <input
+                                            type="checkbox"
+                                            checked={importAllowLocal}
+                                            onChange={(e) => setImportAllowLocal(e.target.checked)}
+                                            className="h-3.5 w-3.5 rounded border-zinc-300"
+                                        />
+                                        允许本地回环入口（127.0.0.1 等，仅用于本机 xray/sing-box 转出的本地端口）
+                                    </label>
+                                    <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">
+                                        新线路会先入库代理池并标记「未测试」，需先在「代理池」页签测试连通性，通过后再导入账号。
+                                    </p>
+                                </div>
+                            )}
+                        </div>
+
+                        {importError && (
+                            <div className="mt-3 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                                <span>{importError}</span>
+                            </div>
+                        )}
+
+                        {importResult && (
+                            <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 text-xs text-emerald-900">
+                                <div className="flex items-center gap-1.5 font-semibold">
+                                    <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                                    已导入 {importResult.added} 个账号
+                                    <span className="font-normal text-emerald-700">
+                                        （提交 {importResult.submitted_lines} 行
+                                        {importResult.comment_lines ? `，注释 ${importResult.comment_lines} 行` : ""}
+                                        ，上游 HTTP {importResult.upstream_http_status}）
+                                    </span>
+                                </div>
+                                {importResult.labels.length > 0 && (
+                                    <div className="mt-1.5 flex flex-wrap gap-1">
+                                        {importResult.labels.map((label, i) => (
+                                            <span
+                                                key={`${label}-${i}`}
+                                                className="rounded-full border border-emerald-200 bg-white px-2 py-0.5 text-[11px] text-emerald-800"
+                                            >
+                                                {label}
+                                            </span>
+                                        ))}
+                                    </div>
+                                )}
+                                {importResult.proxy && (
+                                    <div className="mt-1.5 text-[11px] text-emerald-800">
+                                        附带代理：{importResult.proxy.name || importResult.proxy.server}（
+                                        <span className="font-mono">{importResult.proxy.server}</span>）
+                                    </div>
+                                )}
+                                {Array.isArray(importResult.essential_missing) &&
+                                    importResult.essential_missing.length > 0 && (
+                                        <div className="mt-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
+                                            essential_missing：
+                                            {importResult.essential_missing.join("；")}
+                                        </div>
+                                    )}
+                                {typeof importResult.essential_missing === "string" &&
+                                    importResult.essential_missing && (
+                                        <div className="mt-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
+                                            essential_missing：{importResult.essential_missing}
+                                        </div>
+                                    )}
+                                {importResult.warning && (
+                                    <div className="mt-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
+                                        warning：{importResult.warning}
+                                    </div>
+                                )}
+                                {importResult.note && (
+                                    <div className="mt-1.5 text-[11px] text-emerald-700">
+                                        {importResult.note}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setShowImport(false);
+                                    setImportResult(null);
+                                    setImportError("");
+                                }}
+                                className="rounded-lg border border-zinc-200 bg-white px-3.5 py-1.5 text-sm font-medium text-zinc-600 hover:bg-zinc-50"
+                            >
+                                {importResult ? "完成并关闭" : "取消"}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => void handleAccountImport()}
+                                disabled={importing || !importText.trim()}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+                            >
+                                <Upload className="h-4 w-4" />
+                                {importing ? "导入中…" : "导入账号（写入 muse2api）"}
+                            </button>
+                        </div>
+                    </div>
+                </div>
             )}
         </div>
     );

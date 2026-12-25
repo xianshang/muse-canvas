@@ -27,7 +27,12 @@ for _p in ("p1", "p2", "p3", "p4", "channels", "features"):
         sys.path.insert(0, p_str)
 
 from channel_scheduler import STATUSES as CHANNEL_STATUSES  # noqa: E402
-from account_pool import fetch_account_pool  # noqa: E402
+from account_pool import (  # noqa: E402
+    AccountImportError,
+    fetch_account_pool,
+    import_accounts,
+)
+from proxy_pool import ProxyPool, ProxyPoolError  # noqa: E402
 from features import COVER_SIZES, Features  # noqa: E402
 import importlib.util  # noqa: E402
 
@@ -108,6 +113,8 @@ class UnifiedConsole(p5_server.Console):
         self.mcp_tools.features = self.features
         self.mcp_server = McpServer(self.mcp_tools)
         self._dispatch_seq = 0
+        # Proxy line pool (SQLite table proxy_pool in channels.db + local vault)
+        self.proxy_pool = ProxyPool(self.channels_db, self.data_dir)
 
     def _ro(self):
         if p5_server.REAL_PROMPT_DB.exists():
@@ -334,6 +341,85 @@ class UnifiedConsole(p5_server.Console):
         if not ch:
             raise ApiError(404, "not_found", f"渠道 {channel_id} 不存在")
         return fetch_account_pool(ch, include_tasks=include_tasks)
+
+    def channel_account_import(self, channel_id, body):
+        """Explicit user-triggered batch import: passthrough to muse2api POST /admin/accounts.
+
+        The only write action in the account pool tab. Cookie text is forwarded
+        verbatim and never stored, logged, echoed, or returned.
+        """
+        ch = self.scheduler.get_channel(channel_id)
+        if not ch:
+            raise ApiError(404, "not_found", f"渠道 {channel_id} 不存在")
+        if not isinstance(body, dict):
+            raise ApiError(400, "validation", "请求体必须是 JSON 对象")
+        for forbidden in ("cookie", "cookies", "api_key", "password", "token"):
+            if forbidden in body and body.get(forbidden):
+                raise ApiError(400, "secret_not_allowed",
+                               "禁止单独传 cookie/api_key/password/token 字段；账号 Cookie 只放在 batch 文本中透传")
+        batch = body.get("batch")
+        if batch is None:
+            batch = body.get("text")
+        try:
+            proxy = self.proxy_pool.resolve_import_proxy(
+                proxy_id=body.get("proxyId"),
+                proxy_text=body.get("proxyText"),
+                allow_local=bool(body.get("allowLocal")),
+            )
+        except ProxyPoolError as exc:
+            raise ApiError(exc.status, exc.category, exc.message)
+        try:
+            return import_accounts(ch, batch, proxy=proxy)
+        except AccountImportError as exc:
+            raise ApiError(exc.status, exc.category, exc.message)
+
+    # ---- Proxy pool (muse2api account-level egress lines; management only) ----
+    def _proxy_call(self, fn):
+        try:
+            return fn()
+        except ProxyPoolError as exc:
+            raise ApiError(exc.status, exc.category, exc.message)
+
+    def proxy_pool_list(self, channel_id=None):
+        return self._proxy_call(lambda: self.proxy_pool.list(channel_id=channel_id))
+
+    def proxy_pool_import(self, body):
+        return self._proxy_call(lambda: self.proxy_pool.import_text(
+            body.get("text"),
+            allow_local=bool(body.get("allowLocal")),
+            channel_id=body.get("channelId"),
+            default_protocol=(body.get("defaultProtocol") or "http"),
+        ))
+
+    def proxy_pool_test(self, body):
+        return self._proxy_call(lambda: self.proxy_pool.test_one(
+            body.get("id"), timeout_ms=body.get("timeoutMs")))
+
+    def proxy_pool_test_batch(self, body):
+        return self._proxy_call(lambda: self.proxy_pool.test_batch(
+            ids=body.get("ids"), timeout_ms=body.get("timeoutMs")))
+
+    def _proxy_channel(self, channel_id):
+        if not channel_id or not str(channel_id).strip():
+            raise ApiError(400, "validation", "缺少 channelId")
+        ch = self.scheduler.get_channel(str(channel_id).strip())
+        if not ch:
+            raise ApiError(404, "not_found", f"渠道 {channel_id} 不存在")
+        return ch
+
+    def proxy_pool_bind(self, body):
+        ch = self._proxy_channel(body.get("channelId"))
+        return self._proxy_call(lambda: self.proxy_pool.bind(
+            ch, body.get("proxyId"), body.get("accountId"),
+            account_label=body.get("accountLabel") or ""))
+
+    def proxy_pool_unbind(self, body):
+        ch = self._proxy_channel(body.get("channelId"))
+        return self._proxy_call(lambda: self.proxy_pool.unbind(
+            ch, proxy_id=body.get("proxyId"), account_id=body.get("accountId")))
+
+    def proxy_pool_delete(self, body):
+        return self._proxy_call(lambda: self.proxy_pool.delete(body.get("id")))
 
     def channel_register(self, body):
         cid = (body.get("id") or "").strip()
@@ -623,6 +709,22 @@ def make_unified_handler(console: UnifiedConsole):
                     mime = asset.get("mime") or "application/octet-stream"
                     return self._send_bytes(200, data, mime)
 
+                # ---- Proxy pool (muse2api account-level egress lines) ----
+                if method == "GET" and path == "/api/ext/channels/proxy-pool":
+                    return self._send(200, console.proxy_pool_list(
+                        channel_id=q("channelId")))
+                if method == "POST" and path == "/api/ext/channels/proxy-pool/import":
+                    return self._send(200, console.proxy_pool_import(self._body()))
+                if method == "POST" and path == "/api/ext/channels/proxy-pool/test":
+                    return self._send(200, console.proxy_pool_test(self._body()))
+                if method == "POST" and path == "/api/ext/channels/proxy-pool/test-batch":
+                    return self._send(200, console.proxy_pool_test_batch(self._body()))
+                if method == "POST" and path == "/api/ext/channels/proxy-pool/bind":
+                    return self._send(200, console.proxy_pool_bind(self._body()))
+                if method == "POST" and path == "/api/ext/channels/proxy-pool/unbind":
+                    return self._send(200, console.proxy_pool_unbind(self._body()))
+                if method == "POST" and path == "/api/ext/channels/proxy-pool/delete":
+                    return self._send(200, console.proxy_pool_delete(self._body()))
                 # ---- Channels ----
                 if method == "GET" and path == "/api/ext/channels/detail":
                     return self._send(200, console.channels_detail(probe=q("probe") == "1"))
@@ -639,6 +741,9 @@ def make_unified_handler(console: UnifiedConsole):
                 if method == "GET" and path.startswith("/api/ext/channels/") and path.endswith("/account-pool"):
                     cid = path.split("/")[4]
                     return self._send(200, console.channel_account_pool(cid, include_tasks=q("tasks", "1") != "0"))
+                if method == "POST" and path.startswith("/api/ext/channels/") and path.endswith("/account-import"):
+                    cid = path.split("/")[4]
+                    return self._send(200, console.channel_account_import(cid, self._body()))
 
                 # ---- Features: Scenes ----
                 if method == "GET" and path == "/api/ext/features/scenes":
