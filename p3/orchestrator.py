@@ -25,8 +25,10 @@ HERE = Path(__file__).parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "p1"))
 sys.path.insert(0, str(ROOT / "p2"))
+sys.path.insert(0, str(ROOT / "p4"))
 from assets import AssetLibrary          # noqa: E402
 from prompt_library import PromptLibrary  # noqa: E402
+from quality_gate import build_retry_prompt  # noqa: E402
 
 DEFAULT_DB = HERE / "data" / "orchestrator.db"
 GATES = ("script", "look", "storyboard", "release")
@@ -76,6 +78,12 @@ CREATE TABLE IF NOT EXISTS shot_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   shot_id INTEGER NOT NULL, event TEXT NOT NULL,
   detail TEXT DEFAULT '', created REAL);
+CREATE TABLE IF NOT EXISTS shot_quality (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  shot_id INTEGER NOT NULL, attempt INTEGER NOT NULL,
+  asset_id TEXT DEFAULT '', score INTEGER, passed INTEGER,
+  issues TEXT DEFAULT '', feedback TEXT DEFAULT '',
+  report_json TEXT DEFAULT '', created REAL);
 """
 
 
@@ -231,7 +239,7 @@ def error_of(body):
 # --------------------------------------------------------------------------
 class Orchestrator:
     def __init__(self, db_path=DEFAULT_DB, prompt_db=None, asset_root=None,
-                 provider=None):
+                 provider=None, quality_gate=None):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.db_path)
@@ -241,6 +249,9 @@ class Orchestrator:
         self.library = PromptLibrary(prompt_db) if prompt_db else PromptLibrary()
         self.assets = AssetLibrary(asset_root or (ROOT / "p1" / "assets"))
         self.provider = provider or RuleTemplateProvider()
+        # Optional post-generation QC gate (p4.quality_gate.ShotQualityGate).
+        # None keeps the original P3 behaviour: generate once, no QC.
+        self.quality_gate = quality_gate
 
     # -- helpers -----------------------------------------------------------
     def _event(self, shot_id, event, detail=""):
@@ -531,7 +542,99 @@ class Orchestrator:
             "project_id": shot["project_id"], "episode": shot["episode"],
             "shot_id": shot["id"], "character": shot["character_name"],
             "look_version_id": shot["look_version_id"]}
+        feedback = (self._latest_quality_feedback(shot["id"])
+                    if self.quality_gate is not None else "")
+        if feedback:
+            params["prompt"] += "\n\n" + build_retry_prompt(feedback)
+            params["x_quality"] = {
+                "attempt": self.quality_attempts(shot["id"]) + 1,
+                "feedback": feedback[:600]}
         return params
+
+    # -- post-generation quality gate (optional, p4.quality_gate) ----------
+    def _record_quality(self, shot_id, attempt, asset_id, report):
+        self.db.execute(
+            "INSERT INTO shot_quality (shot_id,attempt,asset_id,score,passed,"
+            "issues,feedback,report_json,created) VALUES (?,?,?,?,?,?,?,?,?)",
+            (shot_id, attempt, asset_id, report.get("score"),
+             1 if report.get("passed") else 0,
+             "；".join(str(i) for i in (report.get("issues") or []))[:600],
+             ("" if report.get("passed")
+              else self.quality_gate.feedback(report))[:600],
+             json.dumps(report, ensure_ascii=False), time.time()))
+        self.db.commit()
+
+    def quality_attempts(self, shot_id):
+        row = self.db.execute(
+            "SELECT COUNT(*) AS n FROM shot_quality WHERE shot_id=?",
+            (shot_id,)).fetchone()
+        return int(row["n"]) if row else 0
+
+    def quality_history(self, shot_id):
+        """Every QC attempt for a shot, oldest first (attempt 1 = first try)."""
+        rows = self.db.execute(
+            "SELECT * FROM shot_quality WHERE shot_id=? ORDER BY attempt, id",
+            (shot_id,)).fetchall()
+        history = []
+        for row in rows:
+            try:
+                report = json.loads(row["report_json"] or "{}")
+            except json.JSONDecodeError:
+                report = {}
+            history.append({
+                "attempt": row["attempt"], "asset_id": row["asset_id"],
+                "score": row["score"], "passed": bool(row["passed"]),
+                "issues": [i for i in (row["issues"] or "").split("；") if i],
+                "feedback": row["feedback"], "report": report,
+                "created": row["created"]})
+        return history
+
+    def _latest_quality_feedback(self, shot_id):
+        row = self.db.execute(
+            "SELECT feedback FROM shot_quality WHERE shot_id=? AND passed=0 "
+            "ORDER BY attempt DESC, id DESC LIMIT 1", (shot_id,)).fetchone()
+        return row["feedback"] if row and row["feedback"] else ""
+
+    def _review_shot_quality(self, shot, asset):
+        """QC a freshly generated shot; retry with feedback when below threshold."""
+        shot_id = shot["id"]
+        attempt = self.quality_attempts(shot_id) + 1
+        try:
+            # deduplicated add_bytes() results carry no path; resolve by id
+            asset_path = asset.get("path") or (
+                self.assets.get(asset["id"]) or {}).get("path", "")
+            report = self.quality_gate.inspect(
+                asset_path, shot=dict(shot), attempt=attempt)
+        except Exception as e:  # noqa: BLE001 - QC failure never blocks delivery
+            report = {
+                "score": None, "passed": True, "unavailable": True,
+                "threshold": getattr(self.quality_gate, "threshold", None),
+                "issues": [f"自动质检未完成：{str(e)[:200]}"],
+                "attempt": attempt}
+        self._record_quality(shot_id, attempt, asset["id"], report)
+        passed = bool(report.get("passed"))
+        feedback = "" if passed else self.quality_gate.feedback(report)
+        if (not passed and not report.get("unavailable")
+                and attempt <= self.quality_gate.max_retries):
+            self._set_shot(shot_id, status="ready", task_id="", asset_id="",
+                           generation_round=shot["generation_round"] + 1,
+                           error_category="quality_retry",
+                           error_message=feedback[:300])
+            self._event(shot_id, "quality_retry",
+                        f"attempt={attempt} score={report.get('score')} "
+                        f"{feedback[:200]}")
+            self.db.commit()
+            return {"result": "quality_retry", "feedback": feedback,
+                    "report": report, "attempt": attempt}
+        if not passed:
+            self._set_shot(shot_id, error_category="quality_warning",
+                           error_message=feedback[:300])
+        self._event(shot_id, "quality_passed" if passed else "quality_failed",
+                    f"attempt={attempt} score={report.get('score')} "
+                    f"{feedback[:200]}")
+        self.db.commit()
+        return {"result": "completed", "asset_id": asset["id"],
+                "quality": report, "attempt": attempt}
 
     def run_queue(self, project_id, episode, client, max_protocol_retries=2,
                   poll_rounds=30, poll_interval=0.2):
@@ -544,7 +647,9 @@ class Orchestrator:
         self.refresh_project(project_id, episode)
         self._touch_project(project_id, "running", "")
         summary = {"completed": [], "blocked": [], "failed": [],
-                   "needs_prompt_fix": [], "stopped": None, "skipped_completed": []}
+                   "needs_prompt_fix": [], "stopped": None,
+                   "skipped_completed": [], "quality_reports": [],
+                   "quality_retries": []}
         for shot in self.shots(project_id, episode):
             if shot["status"] == "completed":
                 summary["skipped_completed"].append(shot["id"])
@@ -561,6 +666,16 @@ class Orchestrator:
                                      poll_rounds, poll_interval)
             if outcome["result"] == "completed":
                 summary["completed"].append(shot["id"])
+                if outcome.get("quality") is not None:
+                    report = outcome["quality"]
+                    summary["quality_reports"].append({
+                        "shot_id": shot["id"],
+                        "attempts": outcome.get("attempt", 1),
+                        "score": report.get("score"),
+                        "passed": report.get("passed"),
+                        "issues": report.get("issues", [])})
+                    if outcome.get("attempt", 1) > 1:
+                        summary["quality_retries"].append(shot["id"])
             elif outcome["result"] == "stopped":
                 summary["stopped"] = outcome
                 self._touch_project(project_id, f"stopped_{outcome['category']}",
@@ -584,6 +699,17 @@ class Orchestrator:
         self.db.commit()
 
     def _run_shot(self, shot, client, max_retries, poll_rounds, poll_interval):
+        """Run one shot; QC failures with retry budget resubmit with feedback."""
+        shot_id = shot["id"]
+        while True:
+            outcome = self._run_shot_attempt(shot, client, max_retries,
+                                             poll_rounds, poll_interval)
+            if outcome.get("result") != "quality_retry":
+                return outcome
+            shot = self.get_shot(shot_id)
+
+    def _run_shot_attempt(self, shot, client, max_retries, poll_rounds,
+                          poll_interval):
         shot_id = shot["id"]
         if shot["status"] == "submitted" and shot["task_id"]:
             task_id = shot["task_id"]  # resume: poll original, never resubmit
@@ -676,6 +802,8 @@ class Orchestrator:
             shot["prompt_id"], asset_id=asset["id"], method=method,
             note=f"P3 mock 生成回写 project={shot['project_id']} "
                  f"ep{shot['episode']} shot={shot['id']} task={task_id}")
+        if self.quality_gate is not None:
+            return self._review_shot_quality(shot, asset)
         return {"result": "completed", "asset_id": asset["id"]}
 
     def fix_prompt(self, shot_id, new_prompt):
@@ -743,11 +871,16 @@ def main():
         p.add_argument("--note", default="")
     p = sub.add_parser("run"); p.add_argument("project", type=int)
     p.add_argument("--episode", type=int, default=1)
+    p.add_argument("--quality", action="store_true",
+                   help="单镜生成后自动质检（p4 质检闸门）")
+    p.add_argument("--quality-threshold", type=float, default=75)
+    p.add_argument("--quality-retries", type=int, default=1)
     p = sub.add_parser("append"); p.add_argument("project", type=int)
     p.add_argument("brief")
     p = sub.add_parser("fix-prompt"); p.add_argument("shot", type=int)
     p.add_argument("prompt")
     p = sub.add_parser("retry"); p.add_argument("shot", type=int)
+    p = sub.add_parser("quality"); p.add_argument("shot", type=int)
     a = ap.parse_args()
     orch = Orchestrator(a.db, a.prompt_db, a.asset_root)
     try:
@@ -787,6 +920,10 @@ def main():
             print(f"gate {g['gate']}（{GATE_LABELS[g['gate']]}）ep{g['episode']}"
                   f" -> {g['status']}")
         elif a.cmd == "run":
+            if a.quality:
+                from quality_gate import ShotQualityGate
+                orch.quality_gate = ShotQualityGate(
+                    threshold=a.quality_threshold, max_retries=a.quality_retries)
             client = AdapterClient(a.adapter, a.api_key)
             _print(orch.run_queue(a.project, a.episode, client))
         elif a.cmd == "append":
@@ -795,6 +932,9 @@ def main():
             _print(orch.fix_prompt(a.shot, a.prompt))
         elif a.cmd == "retry":
             _print(orch.retry_shot(a.shot))
+        elif a.cmd == "quality":
+            _print({"shot_id": a.shot,
+                    "history": orch.quality_history(a.shot)})
     except (KeyError, ValueError, GateError) as e:
         print(f"ERROR: {e}")
         raise SystemExit(2)

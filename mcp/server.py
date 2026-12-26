@@ -204,9 +204,15 @@ TOOLS = [
      "description": "过四道门后批量生成该集镜头：经渠道调度层按能力派单"
                     "到 muse2api 渠道，幂等不重复提交，登录失效/协议错误"
                     "改派，额度耗尽停队列告警（不换号续跑）。未过门返回"
-                    "gate_not_approved 错误。返回完成/blocked/失败进度。",
+                    "gate_not_approved 错误。返回完成/blocked/失败进度。"
+                    "可选 quality_threshold/quality_retries：单镜生成后"
+                    "自动质检，不达标带问题反馈重试并记录每次尝试。",
      "inputSchema": _obj({
-         "project_id": INT, "episode": INT, "probe_channels": BOOL},
+         "project_id": INT, "episode": INT, "probe_channels": BOOL,
+         "quality_threshold": {"type": "number", "minimum": 1,
+                               "maximum": 100},
+         "quality_retries": {"type": "integer", "minimum": 0,
+                             "maximum": 5}},
          required=["project_id", "episode"])},
     {"name": "channel_status",
      "description": "渠道状态：每个 muse2api 渠道的能力/状态/并发/今日"
@@ -217,7 +223,8 @@ TOOLS = [
      "description": "合片导出：按镜头序粗剪已完成镜头，台词字幕、响度归一，"
                     "成片入资产库并返回资产 ID 与 ffprobe 参数。镜头未齐"
                     "时默认报错（allow_partial=true 才允许部分合片并列出"
-                    "缺失镜头）。",
+                    "缺失镜头）。quality=true 时对成片自动质检并返回"
+                    "0–100 评分与问题清单。",
      "inputSchema": _obj({
          "project_id": INT, "episode": INT,
          "preset": {"type": "string",
@@ -225,7 +232,9 @@ TOOLS = [
                              "landscape_16_9"]},
          "subtitle_mode": {"type": "string",
                            "enum": ["soft", "burn", "none"]},
-         "allow_partial": BOOL},
+         "allow_partial": BOOL, "quality": BOOL,
+         "quality_threshold": {"type": "number", "minimum": 1,
+                               "maximum": 100}},
          required=["project_id", "episode"])},
     {"name": "project_status",
      "description": "项目进度汇总：镜头总数/完成/失败/blocked、各集确认门"
@@ -478,7 +487,17 @@ class SchedulerTools:
         probes = (self.scheduler.probe_all(force=True)
                   if a.get("probe_channels", True) else [])
         client = ScheduledClient(self.scheduler)
-        summary = self.orch.run_queue(pid, ep, client)
+        previous_gate = self.orch.quality_gate
+        if (a.get("quality_threshold") is not None
+                or a.get("quality_retries") is not None):
+            from quality_gate import ShotQualityGate
+            self.orch.quality_gate = ShotQualityGate(
+                threshold=a.get("quality_threshold", 75),
+                max_retries=a.get("quality_retries", 1))
+        try:
+            summary = self.orch.run_queue(pid, ep, client)
+        finally:
+            self.orch.quality_gate = previous_gate
         return {"project_id": pid, "episode": ep, "probes": probes,
                 "alerts": client.alerts, **summary,
                 "usage": self.scheduler.usage_summary()}
@@ -515,7 +534,9 @@ class SchedulerTools:
         out_path = self.compose_dir / f"project{pid}-ep{ep}-{preset}.mp4"
         manifest = compose_mod.render_and_ingest(
             timeline, out_path, self.asset_root, preset=preset,
-            subtitle_mode=a.get("subtitle_mode", "soft"))
+            subtitle_mode=a.get("subtitle_mode", "soft"),
+            quality=bool(a.get("quality", False)),
+            quality_threshold=a.get("quality_threshold", 75))
         return {"project_id": pid, "episode": ep,
                 "asset_id": manifest["asset_id"],
                 "output": manifest["output"], "preset": preset,
@@ -523,6 +544,7 @@ class SchedulerTools:
                 "clips": len(timeline["clips"]),
                 "missing": timeline["missing"],
                 "license_report": manifest["license_report"],
+                "quality": manifest.get("quality"),
                 "ffmpeg": manifest["ffmpeg"]}
 
     def project_status(self, a):

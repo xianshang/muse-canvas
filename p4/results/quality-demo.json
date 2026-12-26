@@ -1,0 +1,348 @@
+{
+  "generated_at": "2026-12-27 02:17:00",
+  "ffmpeg": "ffmpeg version 6.1.1-3ubuntu5 Copyright (c) 2000-2023 the FFmpeg developers",
+  "real_sample": {
+    "path": "/workspace/reelgraph-studio/server/data/media/job_3fd1dc60d0ec30f91f.mp4",
+    "probe": {
+      "duration": 5.0,
+      "width": 720,
+      "height": 1280,
+      "video_codec": "h264",
+      "audio_codec": "aac",
+      "has_audio": true,
+      "sample_rate": 48000,
+      "subtitle_streams": 0,
+      "size": 7285654
+    },
+    "elapsed_seconds": 10.09,
+    "report": {
+      "score": 100,
+      "technical_score": 100,
+      "passed": true,
+      "threshold": 75,
+      "issues": [],
+      "technical": {
+        "duration": 5.0,
+        "width": 720,
+        "height": 1280,
+        "fps": 24.0,
+        "has_audio": true,
+        "video_codec": "h264",
+        "audio_codec": "aac",
+        "black_seconds": 0.0,
+        "freeze_seconds": 0.0,
+        "frame_count": 10,
+        "mean_luma": 74.8,
+        "contrast": 35.9,
+        "edge_energy": 6.65,
+        "motion": 25.8,
+        "dark_ratio": 0.0,
+        "bright_ratio": 0.0,
+        "rules": {
+          "max_dark_ratio": 0.45,
+          "max_black_ratio": 0.2,
+          "max_bright_ratio": 0.45,
+          "min_contrast": 10,
+          "min_edge_energy": 3.2,
+          "min_motion": 0.9,
+          "max_freeze_ratio": 0.35
+        }
+      },
+      "identity": null,
+      "checked_at": 1798309023.000157
+    },
+    "report_with_identity": {
+      "score": 100,
+      "technical_score": 100,
+      "passed": true,
+      "threshold": 75,
+      "issues": [
+        "人脸漂移检查不可用：未配置视觉模型，已跳过"
+      ],
+      "technical": {
+        "duration": 5.0,
+        "width": 720,
+        "height": 1280,
+        "fps": 24.0,
+        "has_audio": true,
+        "video_codec": "h264",
+        "audio_codec": "aac",
+        "black_seconds": 0.0,
+        "freeze_seconds": 0.0,
+        "frame_count": 10,
+        "mean_luma": 74.8,
+        "contrast": 35.9,
+        "edge_energy": 6.65,
+        "motion": 25.8,
+        "dark_ratio": 0.0,
+        "bright_ratio": 0.0,
+        "rules": {
+          "max_dark_ratio": 0.45,
+          "max_black_ratio": 0.2,
+          "max_bright_ratio": 0.45,
+          "min_contrast": 10,
+          "min_edge_energy": 3.2,
+          "min_motion": 0.9,
+          "max_freeze_ratio": 0.35
+        }
+      },
+      "identity": {
+        "available": false,
+        "unavailable": true,
+        "provider": "none",
+        "face_similarity": null,
+        "identity_drift": null,
+        "issues": [
+          "人脸漂移检查不可用：未配置视觉模型，已跳过"
+        ]
+      },
+      "checked_at": 1798309028.0225716
+    },
+    "identity_frames": [
+      {
+        "time": 0.4,
+        "path": "/workspace/muse-canvas-ld/p4/results/quality-demo-frames/frame1_0.40s.jpg"
+      },
+      {
+        "time": 1.45,
+        "path": "/workspace/muse-canvas-ld/p4/results/quality-demo-frames/frame2_1.45s.jpg"
+      },
+      {
+        "time": 2.5,
+        "path": "/workspace/muse-canvas-ld/p4/results/quality-demo-frames/frame3_2.50s.jpg"
+      },
+      {
+        "time": 3.55,
+        "path": "/workspace/muse-canvas-ld/p4/results/quality-demo-frames/frame4_3.55s.jpg"
+      },
+      {
+        "time": 4.6,
+        "path": "/workspace/muse-canvas-ld/p4/results/quality-demo-frames/frame5_4.60s.jpg"
+      }
+    ]
+  },
+  "synthetic": {
+    "good": {
+      "score": 100,
+      "technical_score": 100,
+      "passed": true,
+      "threshold": 75,
+      "issues": [],
+      "metrics": {
+        "duration": 2.5,
+        "width": 540,
+        "height": 960,
+        "has_audio": true,
+        "black_seconds": 0.0,
+        "freeze_seconds": 0.0,
+        "mean_luma": 128.9,
+        "contrast": 44.7,
+        "edge_energy": 5.27,
+        "motion": 16.31,
+        "dark_ratio": 0.0,
+        "bright_ratio": 0.0
+      },
+      "identity": null
+    },
+    "black": {
+      "score": 33,
+      "technical_score": 33,
+      "passed": false,
+      "threshold": 75,
+      "issues": [
+        "大面积黑场或整体过暗",
+        "对比度偏低，画面发灰",
+        "画面疑似持续模糊",
+        "疑似长时间静帧或动作停滞"
+      ],
+      "metrics": {
+        "duration": 2.5,
+        "width": 540,
+        "height": 960,
+        "has_audio": true,
+        "black_seconds": 2.47,
+        "freeze_seconds": 2.5,
+        "mean_luma": 0.0,
+        "contrast": 0.0,
+        "edge_energy": 0.0,
+        "motion": 0.0,
+        "dark_ratio": 1.0,
+        "bright_ratio": 0.0
+      },
+      "identity": null
+    },
+    "blur_default_threshold": {
+      "score": 85,
+      "technical_score": 85,
+      "passed": true,
+      "threshold": 75,
+      "issues": [
+        "画面疑似持续模糊"
+      ],
+      "metrics": {
+        "duration": 2.5,
+        "width": 540,
+        "height": 960,
+        "has_audio": true,
+        "black_seconds": 0.0,
+        "freeze_seconds": 0.0,
+        "mean_luma": 128.9,
+        "contrast": 34.2,
+        "edge_energy": 0.77,
+        "motion": 6.11,
+        "dark_ratio": 0.0,
+        "bright_ratio": 0.0
+      },
+      "identity": null
+    },
+    "blur_threshold_90": {
+      "score": 85,
+      "technical_score": 85,
+      "passed": false,
+      "threshold": 90,
+      "issues": [
+        "画面疑似持续模糊"
+      ],
+      "metrics": {
+        "duration": 2.5,
+        "width": 540,
+        "height": 960,
+        "has_audio": true,
+        "black_seconds": 0.0,
+        "freeze_seconds": 0.0,
+        "mean_luma": 128.9,
+        "contrast": 34.2,
+        "edge_energy": 0.77,
+        "motion": 6.11,
+        "dark_ratio": 0.0,
+        "bright_ratio": 0.0
+      },
+      "identity": null
+    },
+    "frozen": {
+      "score": 53,
+      "technical_score": 53,
+      "passed": false,
+      "threshold": 75,
+      "issues": [
+        "对比度偏低，画面发灰",
+        "画面疑似持续模糊",
+        "疑似长时间静帧或动作停滞"
+      ],
+      "metrics": {
+        "duration": 2.5,
+        "width": 540,
+        "height": 960,
+        "has_audio": true,
+        "black_seconds": 0.0,
+        "freeze_seconds": 2.5,
+        "mean_luma": 92.0,
+        "contrast": 0.0,
+        "edge_energy": 0.0,
+        "motion": 0.0,
+        "dark_ratio": 0.0,
+        "bright_ratio": 0.0
+      },
+      "identity": null
+    }
+  },
+  "retry_demo": {
+    "scenario": "首次生成全黑坏片 -> 自动质检不通过 -> 带问题反馈重试 -> 通过",
+    "passed": true,
+    "attempts": 2,
+    "threshold": 75.0,
+    "max_retries": 1,
+    "feedback_history": [
+      "质检得分 33/75.0：大面积黑场或整体过暗；对比度偏低，画面发灰；画面疑似持续模糊；疑似长时间静帧或动作停滞"
+    ],
+    "retry_prompt": "【自动质检重试修正｜最高优先级】\n上一版存在：质检得分 33/75.0：大面积黑场或整体过暗；对比度偏低，画面发灰；画面疑似持续模糊；疑似长时间静帧或动作停滞。本次必须针对这些问题修正，保持原有人物、服装、场景和动作设计不变；不得复制上一版的缺陷。",
+    "history": [
+      {
+        "attempt": 1,
+        "score": 33,
+        "passed": false,
+        "issues": [
+          "大面积黑场或整体过暗",
+          "对比度偏低，画面发灰",
+          "画面疑似持续模糊",
+          "疑似长时间静帧或动作停滞"
+        ],
+        "feedback": null
+      },
+      {
+        "attempt": 2,
+        "score": 100,
+        "passed": true,
+        "issues": [],
+        "feedback": "质检得分 33/75.0：大面积黑场或整体过暗；对比度偏低，画面发灰；画面疑似持续模糊；疑似长时间静帧或动作停滞"
+      }
+    ]
+  },
+  "blur_retry_demo": {
+    "scenario": "模糊片在阈值 90 下不通过 -> 重试 -> 通过",
+    "passed": true,
+    "attempts": 2,
+    "feedback_history": [
+      "质检得分 85/90.0：画面疑似持续模糊"
+    ]
+  },
+  "export_demo": {
+    "timeline_clips": [
+      {
+        "path": "/workspace/reelgraph-studio/server/data/media/job_3fd1dc60d0ec30f91f.mp4",
+        "in": 0.0,
+        "out": 3.5,
+        "volume": 0.6,
+        "fit": "cover",
+        "transition_to_next": "fade"
+      },
+      {
+        "path": "/tmp/p4-qcdemo-cx3wts1t/good.mp4",
+        "in": 0.2,
+        "out": 2.3,
+        "volume": 1.0,
+        "fit": "cover",
+        "transition_to_next": "cut"
+      }
+    ],
+    "total_duration": 5.2,
+    "probe": {
+      "duration": 5.2,
+      "width": 540,
+      "height": 960,
+      "video_codec": "h264",
+      "audio_codec": "aac",
+      "has_audio": true,
+      "sample_rate": 48000,
+      "subtitle_streams": 1,
+      "size": 636039
+    },
+    "fit": "cover",
+    "loudnorm": true,
+    "poster_exists": true,
+    "poster_bytes": 56144,
+    "quality": {
+      "score": 100,
+      "technical_score": 100,
+      "passed": true,
+      "threshold": 75,
+      "issues": [],
+      "metrics": {
+        "duration": 5.2,
+        "width": 540,
+        "height": 960,
+        "has_audio": true,
+        "black_seconds": 0.0,
+        "freeze_seconds": 0.0,
+        "mean_luma": 93.3,
+        "contrast": 37.4,
+        "edge_energy": 5.35,
+        "motion": 25.82,
+        "dark_ratio": 0.0,
+        "bright_ratio": 0.0
+      },
+      "identity": null
+    },
+    "output": "/tmp/p4-qcdemo-cx3wts1t/demo-cut.mp4"
+  }
+}
