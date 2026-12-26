@@ -17,14 +17,17 @@ HERE = Path(__file__).parent
 DEFAULT_DB = HERE / "data" / "prompt_library.db"
 
 REF_NONE, REF_REQUIRED, REF_OPTIONAL = "none", "required", "optional"
-ORIGINS = ("self_built", "auto_collected", "builtin_template", "local")
+# 前四个来自 Space 快照；后三个来自工作台（infinite-canvas-studio）提示词总库，
+# 由 import_studio_library.py 原样保留来源类型。
+ORIGINS = ("self_built", "auto_collected", "builtin_template", "local",
+           "awesome_muse_v2", "awesome_muse_prompts", "muse_space")
 SIZE_BY_ASPECT = {"9:16": "720x1280", "16:9": "1280x720", "1:1": "1024x1024",
                   "4:3": "1024x768", "3:4": "768x1024", "21:9": "1280x544"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS prompts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  origin_type TEXT NOT NULL,          -- self_built/auto_collected/builtin_template/local
+  origin_type TEXT NOT NULL,          -- 见 ORIGINS：Space 快照四类 + 工作台三类
   external_id TEXT,                   -- id/code in the source Space (MY091/AU005/MV065...)
   title TEXT NOT NULL,
   category TEXT DEFAULT '',
@@ -413,6 +416,7 @@ def main():
     p.add_argument("--origin", default="")
     p = sub.add_parser("search"); p.add_argument("keyword", nargs="?", default="")
     p.add_argument("--category", default=""); p.add_argument("--tag", default="")
+    p.add_argument("--origin", default="")
     p.add_argument("--ref", default="", choices=["", "none", "required", "optional"])
     p.add_argument("--max-seconds", type=float); p.add_argument("--min-seconds", type=float)
     p.add_argument("--limit", type=int, default=20)
@@ -445,7 +449,8 @@ def main():
                       f" | ref={r['ref_requirement']}")
         elif a.cmd == "search":
             rows = lib.search(a.keyword, a.category, a.tag, a.ref,
-                              a.max_seconds, a.min_seconds, limit=a.limit)
+                              a.max_seconds, a.min_seconds, origin_type=a.origin,
+                              limit=a.limit)
             for r in rows:
                 print(f"#{r['id']} [{r['origin_type']}/{r['external_id']}] {r['title']}"
                       f" | {r['category']} | {r['aspect']} {r['duration_text']}"

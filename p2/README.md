@@ -9,9 +9,12 @@
 cd ~/workspace/projects/muse-canvas/p2
 
 python3 prompt_library.py import-snapshot data/library_snapshot.json  # 幂等导入
+python3 import_studio_library.py --dry-run                            # 先看工作台总库会导入多少
+python3 import_studio_library.py                                      # 幂等导入工作台提示词总库
 python3 prompt_library.py stats                                       # 分口径计数
 python3 prompt_library.py list --limit 20
 python3 prompt_library.py search 摩天轮
+python3 prompt_library.py search 自拍 --origin awesome_muse_v2
 python3 prompt_library.py search --category 纪实写实 --ref none --max-seconds 10
 python3 prompt_library.py show 7
 python3 prompt_library.py instantiate 7                               # 纯提示词条目
@@ -27,6 +30,14 @@ python3 prompt_library.py look-list
 
 ## 规则
 
+- 来源口径 `origin_type`：Space 快照为 `self_built` / `auto_collected` /
+  `builtin_template`；工作台（infinite-canvas-studio）总库为
+  `awesome_muse_v2` / `awesome_muse_prompts` / `muse_space`；`local` 留给本机新建。
+- 工作台导入（`import_studio_library.py`，默认读
+  `/workspace/infinite-canvas-studio/data/studio.sqlite` 的 `prompt_library`）：
+  空提示词条目跳过并计数；`tags_json` 数组转空格分隔 tags；`requires_reference`
+  为 1 记 `required` 否则 `none`；作者/来源仓库补进 note 与 source；
+  与已有条目同标题同正文（content_hash）自动跳过，重复运行不产生重复条目。
 - 参考图三态严格按来源：`none` 纯提示词（实例化拒绝加参考图）、
   `required` 必须绑定资产ID（缺失报错，不静默降级）、
   `optional` 来源标注为可选建议（不绑定按纯提示词，绑定则显式声明）。
@@ -39,4 +50,5 @@ python3 prompt_library.py look-list
 
 ```bash
 python3 test_p2.py   # 临时库，不污染 data/
+python3 test_import_studio_library.py   # 工作台导入：空提示词跳过 / 去重 / 幂等
 ```
