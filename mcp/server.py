@@ -206,13 +206,18 @@ TOOLS = [
                     "改派，额度耗尽停队列告警（不换号续跑）。未过门返回"
                     "gate_not_approved 错误。返回完成/blocked/失败进度。"
                     "可选 quality_threshold/quality_retries：单镜生成后"
-                    "自动质检，不达标带问题反馈重试并记录每次尝试。",
+                    "自动质检，不达标带问题反馈重试并记录每次尝试。"
+                    "quality_blur_hard_fail=true 时判模糊即不通过（默认关）；"
+                    "quality_letterbox_exempt=true 时先裁掉纯黑边再统计"
+                    "（默认关）。",
      "inputSchema": _obj({
          "project_id": INT, "episode": INT, "probe_channels": BOOL,
          "quality_threshold": {"type": "number", "minimum": 1,
                                "maximum": 100},
          "quality_retries": {"type": "integer", "minimum": 0,
-                             "maximum": 5}},
+                             "maximum": 5},
+         "quality_blur_hard_fail": BOOL,
+         "quality_letterbox_exempt": BOOL},
          required=["project_id", "episode"])},
     {"name": "channel_status",
      "description": "渠道状态：每个 muse2api 渠道的能力/状态/并发/今日"
@@ -224,7 +229,9 @@ TOOLS = [
                     "成片入资产库并返回资产 ID 与 ffprobe 参数。镜头未齐"
                     "时默认报错（allow_partial=true 才允许部分合片并列出"
                     "缺失镜头）。quality=true 时对成片自动质检并返回"
-                    "0–100 评分与问题清单。",
+                    "0–100 评分与问题清单；quality_blur_hard_fail（判模糊即"
+                    "不通过）与 quality_letterbox_exempt（先裁纯黑边再统计）"
+                    "默认关。",
      "inputSchema": _obj({
          "project_id": INT, "episode": INT,
          "preset": {"type": "string",
@@ -234,7 +241,9 @@ TOOLS = [
                            "enum": ["soft", "burn", "none"]},
          "allow_partial": BOOL, "quality": BOOL,
          "quality_threshold": {"type": "number", "minimum": 1,
-                               "maximum": 100}},
+                               "maximum": 100},
+         "quality_blur_hard_fail": BOOL,
+         "quality_letterbox_exempt": BOOL},
          required=["project_id", "episode"])},
     {"name": "project_status",
      "description": "项目进度汇总：镜头总数/完成/失败/blocked、各集确认门"
@@ -488,12 +497,16 @@ class SchedulerTools:
                   if a.get("probe_channels", True) else [])
         client = ScheduledClient(self.scheduler)
         previous_gate = self.orch.quality_gate
-        if (a.get("quality_threshold") is not None
-                or a.get("quality_retries") is not None):
+        if any(a.get(k) is not None for k in (
+                "quality_threshold", "quality_retries",
+                "quality_blur_hard_fail", "quality_letterbox_exempt")):
             from quality_gate import ShotQualityGate
             self.orch.quality_gate = ShotQualityGate(
                 threshold=a.get("quality_threshold", 75),
-                max_retries=a.get("quality_retries", 1))
+                max_retries=a.get("quality_retries", 1),
+                blur_hard_fail=bool(a.get("quality_blur_hard_fail", False)),
+                letterbox_exempt=bool(
+                    a.get("quality_letterbox_exempt", False)))
         try:
             summary = self.orch.run_queue(pid, ep, client)
         finally:
@@ -536,7 +549,11 @@ class SchedulerTools:
             timeline, out_path, self.asset_root, preset=preset,
             subtitle_mode=a.get("subtitle_mode", "soft"),
             quality=bool(a.get("quality", False)),
-            quality_threshold=a.get("quality_threshold", 75))
+            quality_threshold=a.get("quality_threshold", 75),
+            quality_blur_hard_fail=bool(
+                a.get("quality_blur_hard_fail", False)),
+            quality_letterbox_exempt=bool(
+                a.get("quality_letterbox_exempt", False)))
         return {"project_id": pid, "episode": ep,
                 "asset_id": manifest["asset_id"],
                 "output": manifest["output"], "preset": preset,

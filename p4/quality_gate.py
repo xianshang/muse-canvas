@@ -7,6 +7,9 @@
 - 不通过且还有重试额度时，把 issues 拼成 feedback 交给下一次生成，
   prompt 里按 reelgraph 的模板追加「自动质检重试修正｜最高优先级」；
 - 质检本身不可用（unavailable，例如视频读不出来）时不触发重试、不阻塞出片。
+- 两个可选开关（默认关）：blur_hard_fail（判模糊即不通过，分数照扣 15）、
+  letterbox_exempt（先裁掉上下/左右纯黑边再统计）；都原样透传给
+  analyze_video_quality，并出现在 config() 里。
 
 三个入口：
 - QualityGate：单视频 inspect()/feedback()/can_retry()，带阈值/重试配置；
@@ -57,7 +60,8 @@ class QualityGate:
     def __init__(self, threshold=DEFAULT_THRESHOLD,
                  max_retries=DEFAULT_MAX_RETRIES, expected_duration=0,
                  style_id="", shot_id="", identity_checker=None,
-                 identity_references=None, thresholds=None):
+                 identity_references=None, thresholds=None,
+                 blur_hard_fail=False, letterbox_exempt=False):
         self.threshold = clamp(float(threshold), 1, 100)
         self.max_retries = max(0, int(max_retries))
         self.expected_duration = float(expected_duration or 0)
@@ -66,6 +70,8 @@ class QualityGate:
         self.identity_checker = identity_checker
         self.identity_references = identity_references or []
         self.thresholds = thresholds
+        self.blur_hard_fail = bool(blur_hard_fail)
+        self.letterbox_exempt = bool(letterbox_exempt)
 
     def inspect(self, video_path, attempt=1, expected_duration=None):
         report = analyze_video_quality(
@@ -76,7 +82,9 @@ class QualityGate:
             threshold=self.threshold, style_id=self.style_id,
             shot_id=self.shot_id, identity_checker=self.identity_checker,
             identity_references=self.identity_references,
-            thresholds=self.thresholds)
+            thresholds=self.thresholds,
+            blur_hard_fail=self.blur_hard_fail,
+            letterbox_exempt=self.letterbox_exempt)
         report["attempt"] = attempt
         return report
 
@@ -93,6 +101,8 @@ class QualityGate:
         return {"threshold": self.threshold, "max_retries": self.max_retries,
                 "expected_duration": self.expected_duration,
                 "style_id": self.style_id, "shot_id": self.shot_id,
+                "blur_hard_fail": self.blur_hard_fail,
+                "letterbox_exempt": self.letterbox_exempt,
                 "identity": (getattr(self.identity_checker, "name", None)
                              if self.identity_checker is not None else None)}
 
@@ -119,7 +129,9 @@ class ShotQualityGate(QualityGate):
             shot_id=str(shot.get("shot_no") or "") or self.shot_id,
             identity_checker=self.identity_checker,
             identity_references=self.identity_references,
-            thresholds=self.thresholds)
+            thresholds=self.thresholds,
+            blur_hard_fail=self.blur_hard_fail,
+            letterbox_exempt=self.letterbox_exempt)
         report["attempt"] = attempt
         return report
 

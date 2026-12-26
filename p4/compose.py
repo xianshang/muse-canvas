@@ -274,11 +274,14 @@ def _mix_is_silent(inputs, audio_filters, mix_args, total):
 
 def render(timeline, out_path, preset="preview", subtitle_mode="soft",
            commercial=False, strict_license=False, audio_lib=None,
-           work_dir=None, poster=False, quality=False, quality_threshold=75):
+           work_dir=None, poster=False, quality=False, quality_threshold=75,
+           quality_blur_hard_fail=False, quality_letterbox_exempt=False):
     """Render timeline to out_path; returns manifest dict.
 
     poster=True grabs a JPEG poster next to the cut; quality=True runs the
     P4 video quality check on the finished cut and stores it in the manifest.
+    quality_blur_hard_fail / quality_letterbox_exempt are passed through to
+    analyze_video_quality (both default off).
     """
     clips = timeline["clips"]
     if not clips:
@@ -434,7 +437,9 @@ def render(timeline, out_path, preset="preview", subtitle_mode="soft",
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from quality import analyze_video_quality
         quality_report = analyze_video_quality(
-            out_path, expected_duration=total, threshold=quality_threshold)
+            out_path, expected_duration=total, threshold=quality_threshold,
+            blur_hard_fail=quality_blur_hard_fail,
+            letterbox_exempt=quality_letterbox_exempt)
 
     manifest = {
         "title": timeline.get("title", ""), "episode": timeline.get("episode"),
@@ -494,6 +499,10 @@ if __name__ == "__main__":
     ap.add_argument("--poster", action="store_true", help="导出封面抽帧 JPEG")
     ap.add_argument("--quality", action="store_true", help="成片自动质检")
     ap.add_argument("--quality-threshold", type=float, default=75)
+    ap.add_argument("--quality-blur-hard-fail", action="store_true",
+                    help="成片质检：模糊单独硬拦（默认关）")
+    ap.add_argument("--quality-letterbox-exempt", action="store_true",
+                    help="成片质检：黑边豁免，先裁黑边再统计（默认关）")
     args = ap.parse_args()
     tl = json.loads(Path(args.timeline_json).read_text(encoding="utf-8"))
     if args.fit:
@@ -503,5 +512,7 @@ if __name__ == "__main__":
                             commercial=args.commercial,
                             strict_license=args.strict_license,
                             poster=args.poster, quality=args.quality,
-                            quality_threshold=args.quality_threshold),
+                            quality_threshold=args.quality_threshold,
+                            quality_blur_hard_fail=args.quality_blur_hard_fail,
+                            quality_letterbox_exempt=args.quality_letterbox_exempt),
                      ensure_ascii=False, indent=2))

@@ -5,6 +5,7 @@
 素材全部由 ffmpeg lavfi 现场合成（mandelbrot 运动画面 = 好片；黑/白/模糊/
 静帧/短/低清 = 坏片），不依赖任何真实账号或外部文件。
 """
+import json
 import subprocess
 import sys
 import tempfile
@@ -157,6 +158,10 @@ def main():
     check("阈值: 柔焦风格放宽模糊/对比度",
           soft["min_edge_energy"] < base["min_edge_energy"]
           and soft["min_contrast"] < base["min_contrast"])
+    check("阈值: 柔焦风格放宽逐帧模糊占比（默认 0.5）",
+          base["max_blur_ratio"] == 0.5
+          and soft["max_blur_ratio"] > base["max_blur_ratio"],
+          str(soft["max_blur_ratio"]))
     check("阈值: 稳定机位放宽运动/静帧",
           stable["min_motion"] < base["min_motion"]
           and stable["max_freeze_ratio"] > base["max_freeze_ratio"])
@@ -217,6 +222,157 @@ def main():
             blur, expected_duration=DUR, thresholds={"min_edge_energy": 0.5})
         check("阈值覆盖: 放宽边缘阈值后不再判模糊",
               "画面疑似持续模糊" not in rep["issues"] and rep["score"] == 100)
+
+        # --- per-frame blur judgement (default, no switch) ---
+        rep = analyze_video_quality(good, expected_duration=DUR)
+        tech = rep["technical"]
+        check("逐帧模糊: 好片 blur_ratio=0 且带边缘摘要",
+              tech["blur_ratio"] == 0.0 and tech["blur_frames"] == 0
+              and tech["frame_count"] >= 3
+              and tech["blur_basis"] == "per_frame"
+              and 0 < tech["edge_min"] <= tech["edge_p25"]
+              <= tech["edge_median"]
+              and "edge_energies" not in tech, str(tech))
+        check("默认: 报告带 blocked_by/options 且无 letterbox 字段",
+              rep["blocked_by"] == []
+              and rep["options"] == {"blur_hard_fail": False,
+                                     "letterbox_exempt": False}
+              and "letterbox" not in rep, str(rep.get("options")))
+        rep = analyze_video_quality(blur, expected_duration=DUR)
+        tech = rep["technical"]
+        check("逐帧模糊: 模糊片 blur_ratio=1 且每帧都糊",
+              tech["blur_ratio"] == 1.0
+              and tech["blur_frames"] == tech["frame_count"]
+              and tech["blur_basis"] == "per_frame"
+              and "画面疑似持续模糊" in rep["issues"]
+              and rep["score"] == 85 and rep["passed"], str(tech))
+
+        # half blurred: clear 2.5s + blurred 1.0s -> blur_ratio ~0.29 < 0.5
+        half_blur = td / "half_blur.mp4"
+        run_ffmpeg(["-i", good, "-i", blur, "-filter_complex",
+                    "[0:v]trim=0:2.5,setpts=PTS-STARTPTS[a];"
+                    "[1:v]trim=0:1.0,setpts=PTS-STARTPTS[b];"
+                    "[a][b]concat=n=2:v=1:a=0[v]",
+                    "-map", "[v]", "-map", "0:a", "-t", "3.5",
+                    "-c:v", "libx264", "-preset", "veryfast",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", half_blur])
+        rep = analyze_video_quality(half_blur)
+        tech = rep["technical"]
+        check("逐帧模糊: 半糊片（糊帧占比 <0.5）不再判模糊",
+              0 < tech["blur_ratio"] < 0.5 and tech["blur_frames"] >= 1
+              and tech["frame_count"] >= 3
+              and "画面疑似持续模糊" not in rep["issues"]
+              and rep["score"] == 100 and rep["passed"], str(tech))
+        rep = analyze_video_quality(
+            half_blur, thresholds={"max_blur_ratio": 0.1})
+        check("逐帧模糊: thresholds 覆盖 max_blur_ratio 后判模糊",
+              "画面疑似持续模糊" in rep["issues"] and rep["score"] == 85)
+
+        # too few frames (<3): fall back to whole-clip average edge
+        tiny_good, tiny_blur = td / "tiny_good.mp4", td / "tiny_blur.mp4"
+        synth_good(tiny_good, seconds=0.8, audio=False)
+        run_ffmpeg(["-i", tiny_good, "-vf", "gblur=sigma=45",
+                    "-c:v", "libx264", "-preset", "veryfast", tiny_blur])
+        rep = analyze_video_quality(tiny_good)
+        tech = rep["technical"]
+        check("逐帧模糊: 帧数 <3 退回全片平均（好片）",
+              tech["frame_count"] < 3 and tech["blur_basis"] == "average"
+              and tech["blur_ratio"] == 0.0 and rep["score"] == 100
+              and "画面疑似持续模糊" not in rep["issues"], str(tech))
+        rep = analyze_video_quality(tiny_blur)
+        tech = rep["technical"]
+        check("逐帧模糊: 帧数 <3 退回全片平均（模糊片）",
+              tech["frame_count"] < 3 and tech["blur_basis"] == "average"
+              and tech["blur_ratio"] == 1.0 and tech["edge_energy"] < 1.0
+              and "画面疑似持续模糊" in rep["issues"]
+              and rep["score"] == 85, str(tech))
+
+        # --- blur_hard_fail switch (off by default) ---
+        rep = analyze_video_quality(blur, expected_duration=DUR)
+        check("模糊硬拦: 默认关闭时模糊片 85 分仍通过",
+              rep["passed"] and rep["score"] == 85 and rep["blocked_by"] == []
+              and rep["options"]["blur_hard_fail"] is False)
+        rep = analyze_video_quality(blur, expected_duration=DUR,
+                                    blur_hard_fail=True)
+        check("模糊硬拦: 开启后 85 分但不通过且 blocked_by=[blur]",
+              (not rep["passed"]) and rep["score"] == 85
+              and rep["technical_score"] == 85
+              and rep["blocked_by"] == ["blur"]
+              and "画面疑似持续模糊" in rep["issues"]
+              and rep["options"]["blur_hard_fail"] is True,
+              str(rep["blocked_by"]))
+        rep = analyze_video_quality(good, expected_duration=DUR,
+                                    blur_hard_fail=True)
+        check("模糊硬拦: 好片开开关仍 100 通过",
+              rep["passed"] and rep["score"] == 100
+              and rep["blocked_by"] == [])
+
+        # --- letterbox_exempt switch (off by default) ---
+        contain = td / "contain.mp4"
+        run_ffmpeg(["-f", "lavfi", "-i", "mandelbrot=s=1280x720:rate=30",
+                    "-t", DUR, "-f", "lavfi", "-i",
+                    f"sine=frequency=440:sample_rate=48000:d={DUR}",
+                    "-vf", "scale=540:960:force_original_aspect_ratio=decrease,"
+                           "pad=540:960:(ow-iw)/2:(oh-ih)/2:color=black",
+                    "-c:a", "aac", "-shortest", "-c:v", "libx264",
+                    "-preset", "veryfast", "-pix_fmt", "yuv420p", contain])
+        rep = analyze_video_quality(contain, expected_duration=DUR)
+        check("黑边: 默认不豁免时按全幅统计判模糊（85 分通过）",
+              rep["passed"] and rep["score"] == 85
+              and "画面疑似持续模糊" in rep["issues"]
+              and "letterbox" not in rep
+              and rep["technical"]["blur_ratio"] == 1.0, str(rep["issues"]))
+        rep = analyze_video_quality(contain, expected_duration=DUR,
+                                    letterbox_exempt=True)
+        lb = rep.get("letterbox", {})
+        tech = rep["technical"]
+        check("黑边: 开启豁免后检测到上下黑边并裁掉",
+              lb.get("detected") is True and lb.get("exempted") is True
+              and lb.get("top") == 328 and lb.get("bottom") == 328
+              and lb.get("left") == 0 and lb.get("right") == 0
+              and 0.25 < lb.get("effective_area_ratio", 0) < 0.4
+              and lb.get("effective_width") == 540
+              and lb.get("effective_height") == 304, str(lb))
+        check("黑边: 裁后有效画面不再判模糊且 100 分通过",
+              rep["passed"] and rep["score"] == 100 and rep["issues"] == []
+              and tech["blur_ratio"] == 0.0 and tech["edge_energy"] > 3.2
+              and tech["frame_count"] >= 3, str(tech))
+        rep = analyze_video_quality(contain, expected_duration=DUR,
+                                    letterbox_exempt=True,
+                                    blur_hard_fail=True)
+        check("黑边: 豁免 + 模糊硬拦同时开，裁后清晰仍通过",
+              rep["passed"] and rep["score"] == 100
+              and rep["blocked_by"] == [])
+        rep = analyze_video_quality(black, expected_duration=DUR,
+                                    letterbox_exempt=True)
+        lb = rep.get("letterbox", {})
+        check("黑边: 纯黑片开豁免仍不通过（整帧全黑不豁免）",
+              (not rep["passed"]) and "大面积黑场或整体过暗" in rep["issues"]
+              and lb.get("detected") is False and lb.get("exempted") is False
+              and "全黑" in lb.get("reason", "") and rep["score"] <= 40,
+              str(lb))
+        rep_off = analyze_video_quality(black, expected_duration=DUR)
+        check("黑边: 纯黑片开/关豁免分数一致",
+              rep["score"] == rep_off["score"],
+              f"{rep['score']} vs {rep_off['score']}")
+        tiny_contain = td / "tiny_contain.mp4"
+        run_ffmpeg(["-f", "lavfi", "-i", "mandelbrot=s=1280x720:rate=30",
+                    "-t", DUR, "-f", "lavfi", "-i",
+                    f"sine=frequency=440:sample_rate=48000:d={DUR}",
+                    "-vf", "scale=200:112,"
+                           "pad=540:960:(ow-iw)/2:(oh-ih)/2:color=black",
+                    "-c:a", "aac", "-shortest", "-c:v", "libx264",
+                    "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                    tiny_contain])
+        rep = analyze_video_quality(tiny_contain, expected_duration=DUR,
+                                    letterbox_exempt=True)
+        lb = rep.get("letterbox", {})
+        check("黑边: 有效区 <25% 不豁免且照常按全幅扣分",
+              lb.get("detected") is True and lb.get("exempted") is False
+              and lb.get("effective_area_ratio", 1) < 0.25
+              and "有效区域过小" in lb.get("reason", "")
+              and (not rep["passed"])
+              and rep["technical"]["dark_ratio"] == 1.0, str(lb))
 
         # --- duration / resolution / silent ---
         rep = analyze_video_quality(short, expected_duration=DUR)
@@ -312,6 +468,82 @@ def main():
               and result["final"]["unavailable"] is True
               and any("自动质检未完成" in i for i in result["final"]["issues"]),
               str(result["final"]))
+
+        # --- gate pass-through for blur_hard_fail / letterbox_exempt ---
+        gate_on = QualityGate(threshold=75, max_retries=1,
+                              expected_duration=DUR, blur_hard_fail=True,
+                              letterbox_exempt=True)
+        gate_off = QualityGate(threshold=75, max_retries=1,
+                               expected_duration=DUR)
+        check("闸门: config() 带上两个新开关（默认关）",
+              gate_on.config()["blur_hard_fail"] is True
+              and gate_on.config()["letterbox_exempt"] is True
+              and gate_off.config()["blur_hard_fail"] is False
+              and gate_off.config()["letterbox_exempt"] is False
+              and gate_on.config()["threshold"] == 75, str(gate_on.config()))
+        rep = gate_on.inspect(blur, attempt=1)
+        check("闸门: blur_hard_fail 透传（模糊片不通过且 blocked_by）",
+              (not rep["passed"]) and rep["score"] == 85
+              and rep["blocked_by"] == ["blur"], str(rep["blocked_by"]))
+        check("闸门: 模糊硬拦反馈带模糊问题与分数",
+              "画面疑似持续模糊" in gate_on.feedback(rep)
+              and "85" in gate_on.feedback(rep), gate_on.feedback(rep))
+        rep = gate_off.inspect(blur, attempt=1)
+        check("闸门: 默认不透传时模糊片 85 分通过",
+              rep["passed"] and rep["blocked_by"] == [])
+        rep = gate_on.inspect(contain, attempt=1)
+        check("闸门: letterbox_exempt 透传到报告",
+              rep["passed"] and rep["score"] == 100
+              and rep.get("letterbox", {}).get("exempted") is True
+              and rep["blocked_by"] == [], str(rep.get("letterbox")))
+        rep = gate_off.inspect(contain, attempt=1)
+        check("闸门: 默认不豁免黑边片（85 分报模糊）",
+              rep["passed"] and rep["score"] == 85
+              and "letterbox" not in rep)
+        shot_gate = ShotQualityGate(threshold=75, max_retries=1,
+                                    blur_hard_fail=True,
+                                    letterbox_exempt=True)
+        check("单镜闸门: config() 带上两个新开关",
+              shot_gate.config()["blur_hard_fail"] is True
+              and shot_gate.config()["letterbox_exempt"] is True)
+        rep = shot_gate.inspect(blur, shot={"seconds": DUR})
+        check("单镜闸门: blur_hard_fail 透传",
+              (not rep["passed"]) and rep["blocked_by"] == ["blur"]
+              and rep["score"] == 85, str(rep["blocked_by"]))
+        rep = shot_gate.inspect(contain, shot={"seconds": DUR})
+        check("单镜闸门: letterbox_exempt 透传",
+              rep["passed"] and rep["score"] == 100
+              and rep.get("letterbox", {}).get("exempted") is True)
+        result = generate_with_quality(
+            lambda fb, a: blur,
+            QualityGate(threshold=75, max_retries=1, expected_duration=DUR,
+                        blur_hard_fail=True))
+        check("重试循环: 模糊硬拦触发重试并带模糊反馈",
+              result["attempts"] == 2 and result["passed"] is False
+              and result["history"][0]["report"]["blocked_by"] == ["blur"]
+              and "画面疑似持续模糊" in result["feedback_history"][0])
+
+        # --- CLI switches ---
+        cli = [sys.executable, str(HERE / "quality.py")]
+        proc = subprocess.run(
+            cli + [str(blur), "--expected-duration", str(DUR),
+                   "--blur-hard-fail"], capture_output=True, text=True)
+        out = json.loads(proc.stdout) if proc.stdout.strip() else {}
+        check("CLI: --blur-hard-fail 模糊片退出码 1 且 blocked_by=[blur]",
+              proc.returncode == 1 and out.get("score") == 85
+              and out.get("passed") is False
+              and out.get("blocked_by") == ["blur"],
+              proc.stderr[-300:])
+        proc = subprocess.run(
+            cli + [str(contain), "--expected-duration", str(DUR),
+                   "--letterbox-exempt"], capture_output=True, text=True)
+        out = json.loads(proc.stdout) if proc.stdout.strip() else {}
+        check("CLI: --letterbox-exempt 黑边片退出码 0 且豁免生效",
+              proc.returncode == 0 and out.get("score") == 100
+              and out.get("passed") is True
+              and out.get("letterbox", {}).get("exempted") is True
+              and out.get("options", {}).get("letterbox_exempt") is True,
+              proc.stderr[-300:])
 
         good_bytes, black_bytes = good.read_bytes(), black.read_bytes()
 

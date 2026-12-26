@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""P4 质检 + 导出演示：真实样本评分、合成坏片检出、带反馈重试循环、成片导出。
+"""P4 质检 + 导出演示：真实样本评分、合成坏片检出、带反馈重试循环、
+模糊硬拦/黑边豁免开关对比、成片导出（含 fit=contain 黑边豁免）。
 
 用法:
     python3 p4/quality_demo.py [--sample 真实样本.mp4] [--out 报告.json]
@@ -45,6 +46,27 @@ def synth_good(path, seconds=2.5):
     return str(path)
 
 
+def synth_landscape(path, seconds=2.5):
+    run_ffmpeg(["-f", "lavfi", "-i", "mandelbrot=s=1280x720:rate=30",
+                "-t", seconds, "-f", "lavfi", "-i",
+                f"sine=frequency=440:sample_rate=48000:d={seconds}",
+                "-c:a", "aac", "-shortest", "-c:v", "libx264",
+                "-preset", "veryfast", "-pix_fmt", "yuv420p", path])
+    return str(path)
+
+
+def synth_contain(path, seconds=2.5):
+    """横屏画面放进 540x960 竖屏、上下 pad 纯黑（模拟 fit=contain 成片）。"""
+    run_ffmpeg(["-f", "lavfi", "-i", "mandelbrot=s=1280x720:rate=30",
+                "-t", seconds, "-f", "lavfi", "-i",
+                f"sine=frequency=440:sample_rate=48000:d={seconds}",
+                "-vf", "scale=540:960:force_original_aspect_ratio=decrease,"
+                       "pad=540:960:(ow-iw)/2:(oh-ih)/2:color=black",
+                "-c:a", "aac", "-shortest", "-c:v", "libx264",
+                "-preset", "veryfast", "-pix_fmt", "yuv420p", path])
+    return str(path)
+
+
 def synth_bad(path, kind, seconds=2.5):
     if kind == "black":
         src, extra = "color=c=black:s=540x960:r=30", []
@@ -67,10 +89,14 @@ def brief(report):
         "score": report.get("score"), "technical_score": report.get("technical_score"),
         "passed": report.get("passed"), "threshold": report.get("threshold"),
         "issues": report.get("issues"),
+        "blocked_by": report.get("blocked_by"), "options": report.get("options"),
         "metrics": {k: tech.get(k) for k in (
             "duration", "width", "height", "has_audio", "black_seconds",
             "freeze_seconds", "mean_luma", "contrast", "edge_energy", "motion",
-            "dark_ratio", "bright_ratio")},
+            "dark_ratio", "bright_ratio", "frame_count", "blur_ratio",
+            "blur_frames", "blur_basis", "edge_min", "edge_p25",
+            "edge_median")},
+        "letterbox": report.get("letterbox"),
         "identity": report.get("identity"),
     }
 
@@ -122,12 +148,29 @@ def main():
     good = synth_good(tmp / "good.mp4")
     bad = {k: synth_bad(tmp / f"{k}.mp4", k)
            for k in ("black", "blur", "frozen")}
+    contain = synth_contain(tmp / "contain.mp4")
+    half = tmp / "half_blur.mp4"
+    run_ffmpeg(["-i", good, "-i", bad["blur"], "-filter_complex",
+                "[0:v]trim=0:2.5,setpts=PTS-STARTPTS[a];"
+                "[1:v]trim=0:1.0,setpts=PTS-STARTPTS[b];"
+                "[a][b]concat=n=2:v=1:a=0[v]",
+                "-map", "[v]", "-map", "0:a", "-t", "3.5",
+                "-c:v", "libx264", "-preset", "veryfast",
+                "-pix_fmt", "yuv420p", "-c:a", "aac", half])
     result["synthetic"] = {
         "good": brief(analyze_video_quality(good)),
         "black": brief(analyze_video_quality(bad["black"])),
         "blur_default_threshold": brief(analyze_video_quality(bad["blur"])),
         "blur_threshold_90": brief(analyze_video_quality(
             bad["blur"], threshold=90)),
+        "blur_hard_fail": brief(analyze_video_quality(
+            bad["blur"], blur_hard_fail=True)),
+        "half_blur": brief(analyze_video_quality(half)),
+        "contain_default": brief(analyze_video_quality(contain)),
+        "contain_letterbox_exempt": brief(analyze_video_quality(
+            contain, letterbox_exempt=True)),
+        "black_letterbox_exempt": brief(analyze_video_quality(
+            bad["black"], letterbox_exempt=True)),
         "frozen": brief(analyze_video_quality(bad["frozen"])),
     }
     for k, v in result["synthetic"].items():
@@ -171,6 +214,46 @@ def main():
         "passed": res_blur["passed"], "attempts": res_blur["attempts"],
         "feedback_history": res_blur["feedback_history"]}
 
+    # 4b) blur_hard_fail on: blur at default threshold 75 blocks & retries
+    res_hard = generate_with_quality(
+        lambda fb, att: str(bad["blur"]) if att == 1 else good,
+        gate=QualityGate(threshold=75, max_retries=1, blur_hard_fail=True))
+    result["blur_hard_fail_retry_demo"] = {
+        "scenario": "blur_hard_fail 开启：模糊片 85 分仍不通过（blocked_by "
+                    "blur）-> 带反馈重试 -> 通过",
+        "passed": res_hard["passed"], "attempts": res_hard["attempts"],
+        "feedback_history": res_hard["feedback_history"],
+        "history": [{"attempt": h["attempt"], "score": h["score"],
+                     "passed": h["passed"],
+                     "blocked_by": h["report"].get("blocked_by"),
+                     "issues": h["issues"]} for h in res_hard["history"]]}
+    print(f"[blur_hard_fail] attempts={res_hard['attempts']} "
+          f"passed={res_hard['passed']}")
+
+    # 4c) switches demo: both default off vs on (same clips)
+    switches = {
+        "scenario": "blur_hard_fail / letterbox_exempt 默认都关；开启后对比同一素材",
+        "blur": {
+            "default": brief(analyze_video_quality(bad["blur"])),
+            "blur_hard_fail": brief(analyze_video_quality(
+                bad["blur"], blur_hard_fail=True))},
+        "contain_letterbox": {
+            "default": brief(analyze_video_quality(contain)),
+            "letterbox_exempt": brief(analyze_video_quality(
+                contain, letterbox_exempt=True))},
+        "black_letterbox": {
+            "default": brief(analyze_video_quality(bad["black"])),
+            "letterbox_exempt": brief(analyze_video_quality(
+                bad["black"], letterbox_exempt=True))},
+    }
+    if sample.exists():
+        switches["real_sample_both_on"] = brief(analyze_video_quality(
+            str(sample), blur_hard_fail=True, letterbox_exempt=True))
+    result["switches_demo"] = switches
+    print(f"[switches] contain default={switches['contain_letterbox']['default']['score']}"
+          f" exempt={switches['contain_letterbox']['letterbox_exempt']['score']}"
+          f" letterbox={switches['contain_letterbox']['letterbox_exempt']['letterbox']}")
+
     # 5) export parity demo: real sample + synthetic good, fade, BGM, poster, QC
     bgm = tmp / "bgm.wav"
     run_ffmpeg(["-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000:d=10",
@@ -212,6 +295,25 @@ def main():
           f"subs={manifest['probe']['subtitle_streams']} "
           f"poster={result['export_demo']['poster_bytes']}B "
           f"qc={manifest['quality']['score']}")
+
+    # 6) fit=contain 成片 + letterbox_exempt：黑边不再被误判模糊
+    land = synth_landscape(tmp / "landscape.mp4")
+    tl_contain = timeline_from_storyboard(
+        [{"path": land, "out": 2.0}], fit="contain",
+        title="p4 contain 黑边演示")
+    m_contain = render(tl_contain, tmp / "contain-out.mp4", preset="preview",
+                       quality=True, quality_letterbox_exempt=True,
+                       work_dir=tmp)
+    result["contain_export_demo"] = {
+        "scenario": "横屏素材 fit=contain 进竖屏：默认按全幅统计会报模糊，"
+                    "quality_letterbox_exempt=True 裁掉黑边后 100 分",
+        "fit": m_contain["fit"],
+        "probe": m_contain["probe"],
+        "quality": brief(m_contain["quality"]),
+        "output": m_contain["output"],
+    }
+    print(f"[contain] qc={m_contain['quality']['score']} "
+          f"letterbox={m_contain['quality'].get('letterbox')}")
 
     out_path.write_text(json.dumps(result, ensure_ascii=False, indent=2),
                         encoding="utf-8")

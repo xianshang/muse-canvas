@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-27 02:17:00",
+  "generated_at": "2026-12-27 02:35:28",
   "ffmpeg": "ffmpeg version 6.1.1-3ubuntu5 Copyright (c) 2000-2023 the FFmpeg developers",
   "real_sample": {
     "path": "/workspace/reelgraph-studio/server/data/media/job_3fd1dc60d0ec30f91f.mp4",
@@ -14,13 +14,18 @@
       "subtitle_streams": 0,
       "size": 7285654
     },
-    "elapsed_seconds": 10.09,
+    "elapsed_seconds": 10.32,
     "report": {
       "score": 100,
       "technical_score": 100,
       "passed": true,
       "threshold": 75,
       "issues": [],
+      "blocked_by": [],
+      "options": {
+        "blur_hard_fail": false,
+        "letterbox_exempt": false
+      },
       "technical": {
         "duration": 5.0,
         "width": 720,
@@ -38,18 +43,25 @@
         "motion": 25.8,
         "dark_ratio": 0.0,
         "bright_ratio": 0.0,
+        "blur_ratio": 0.0,
+        "blur_frames": 0,
+        "blur_basis": "per_frame",
+        "edge_min": 5.91,
+        "edge_p25": 6.56,
+        "edge_median": 6.63,
         "rules": {
           "max_dark_ratio": 0.45,
           "max_black_ratio": 0.2,
           "max_bright_ratio": 0.45,
           "min_contrast": 10,
           "min_edge_energy": 3.2,
+          "max_blur_ratio": 0.5,
           "min_motion": 0.9,
           "max_freeze_ratio": 0.35
         }
       },
       "identity": null,
-      "checked_at": 1798309023.000157
+      "checked_at": 1798310131.1637075
     },
     "report_with_identity": {
       "score": 100,
@@ -59,6 +71,11 @@
       "issues": [
         "人脸漂移检查不可用：未配置视觉模型，已跳过"
       ],
+      "blocked_by": [],
+      "options": {
+        "blur_hard_fail": false,
+        "letterbox_exempt": false
+      },
       "technical": {
         "duration": 5.0,
         "width": 720,
@@ -76,12 +93,19 @@
         "motion": 25.8,
         "dark_ratio": 0.0,
         "bright_ratio": 0.0,
+        "blur_ratio": 0.0,
+        "blur_frames": 0,
+        "blur_basis": "per_frame",
+        "edge_min": 5.91,
+        "edge_p25": 6.56,
+        "edge_median": 6.63,
         "rules": {
           "max_dark_ratio": 0.45,
           "max_black_ratio": 0.2,
           "max_bright_ratio": 0.45,
           "min_contrast": 10,
           "min_edge_energy": 3.2,
+          "max_blur_ratio": 0.5,
           "min_motion": 0.9,
           "max_freeze_ratio": 0.35
         }
@@ -96,7 +120,7 @@
           "人脸漂移检查不可用：未配置视觉模型，已跳过"
         ]
       },
-      "checked_at": 1798309028.0225716
+      "checked_at": 1798310136.3091512
     },
     "identity_frames": [
       {
@@ -128,6 +152,11 @@
       "passed": true,
       "threshold": 75,
       "issues": [],
+      "blocked_by": [],
+      "options": {
+        "blur_hard_fail": false,
+        "letterbox_exempt": false
+      },
       "metrics": {
         "duration": 2.5,
         "width": 540,
@@ -140,8 +169,16 @@
         "edge_energy": 5.27,
         "motion": 16.31,
         "dark_ratio": 0.0,
-        "bright_ratio": 0.0
+        "bright_ratio": 0.0,
+        "frame_count": 5,
+        "blur_ratio": 0.0,
+        "blur_frames": 0,
+        "blur_basis": "per_frame",
+        "edge_min": 4.87,
+        "edge_p25": 5.15,
+        "edge_median": 5.24
       },
+      "letterbox": null,
       "identity": null
     },
     "black": {
@@ -155,6 +192,11 @@
         "画面疑似持续模糊",
         "疑似长时间静帧或动作停滞"
       ],
+      "blocked_by": [],
+      "options": {
+        "blur_hard_fail": false,
+        "letterbox_exempt": false
+      },
       "metrics": {
         "duration": 2.5,
         "width": 540,
@@ -167,8 +209,16 @@
         "edge_energy": 0.0,
         "motion": 0.0,
         "dark_ratio": 1.0,
-        "bright_ratio": 0.0
+        "bright_ratio": 0.0,
+        "frame_count": 5,
+        "blur_ratio": 1.0,
+        "blur_frames": 5,
+        "blur_basis": "per_frame",
+        "edge_min": 0.0,
+        "edge_p25": 0.0,
+        "edge_median": 0.0
       },
+      "letterbox": null,
       "identity": null
     },
     "blur_default_threshold": {
@@ -179,6 +229,11 @@
       "issues": [
         "画面疑似持续模糊"
       ],
+      "blocked_by": [],
+      "options": {
+        "blur_hard_fail": false,
+        "letterbox_exempt": false
+      },
       "metrics": {
         "duration": 2.5,
         "width": 540,
@@ -191,8 +246,16 @@
         "edge_energy": 0.77,
         "motion": 6.11,
         "dark_ratio": 0.0,
-        "bright_ratio": 0.0
+        "bright_ratio": 0.0,
+        "frame_count": 5,
+        "blur_ratio": 1.0,
+        "blur_frames": 5,
+        "blur_basis": "per_frame",
+        "edge_min": 0.72,
+        "edge_p25": 0.74,
+        "edge_median": 0.78
       },
+      "letterbox": null,
       "identity": null
     },
     "blur_threshold_90": {
@@ -203,6 +266,11 @@
       "issues": [
         "画面疑似持续模糊"
       ],
+      "blocked_by": [],
+      "options": {
+        "blur_hard_fail": false,
+        "letterbox_exempt": false
+      },
       "metrics": {
         "duration": 2.5,
         "width": 540,
@@ -215,7 +283,223 @@
         "edge_energy": 0.77,
         "motion": 6.11,
         "dark_ratio": 0.0,
-        "bright_ratio": 0.0
+        "bright_ratio": 0.0,
+        "frame_count": 5,
+        "blur_ratio": 1.0,
+        "blur_frames": 5,
+        "blur_basis": "per_frame",
+        "edge_min": 0.72,
+        "edge_p25": 0.74,
+        "edge_median": 0.78
+      },
+      "letterbox": null,
+      "identity": null
+    },
+    "blur_hard_fail": {
+      "score": 85,
+      "technical_score": 85,
+      "passed": false,
+      "threshold": 75,
+      "issues": [
+        "画面疑似持续模糊"
+      ],
+      "blocked_by": [
+        "blur"
+      ],
+      "options": {
+        "blur_hard_fail": true,
+        "letterbox_exempt": false
+      },
+      "metrics": {
+        "duration": 2.5,
+        "width": 540,
+        "height": 960,
+        "has_audio": true,
+        "black_seconds": 0.0,
+        "freeze_seconds": 0.0,
+        "mean_luma": 128.9,
+        "contrast": 34.2,
+        "edge_energy": 0.77,
+        "motion": 6.11,
+        "dark_ratio": 0.0,
+        "bright_ratio": 0.0,
+        "frame_count": 5,
+        "blur_ratio": 1.0,
+        "blur_frames": 5,
+        "blur_basis": "per_frame",
+        "edge_min": 0.72,
+        "edge_p25": 0.74,
+        "edge_median": 0.78
+      },
+      "letterbox": null,
+      "identity": null
+    },
+    "half_blur": {
+      "score": 100,
+      "technical_score": 100,
+      "passed": true,
+      "threshold": 75,
+      "issues": [],
+      "blocked_by": [],
+      "options": {
+        "blur_hard_fail": false,
+        "letterbox_exempt": false
+      },
+      "metrics": {
+        "duration": 3.5,
+        "width": 540,
+        "height": 960,
+        "has_audio": true,
+        "black_seconds": 0.0,
+        "freeze_seconds": 0.0,
+        "mean_luma": 130.6,
+        "contrast": 41.9,
+        "edge_energy": 3.88,
+        "motion": 16.94,
+        "dark_ratio": 0.0,
+        "bright_ratio": 0.0,
+        "frame_count": 7,
+        "blur_ratio": 0.29,
+        "blur_frames": 2,
+        "blur_basis": "per_frame",
+        "edge_min": 0.72,
+        "edge_p25": 2.77,
+        "edge_median": 5.01
+      },
+      "letterbox": null,
+      "identity": null
+    },
+    "contain_default": {
+      "score": 85,
+      "technical_score": 85,
+      "passed": true,
+      "threshold": 75,
+      "issues": [
+        "画面疑似持续模糊"
+      ],
+      "blocked_by": [],
+      "options": {
+        "blur_hard_fail": false,
+        "letterbox_exempt": false
+      },
+      "metrics": {
+        "duration": 2.5,
+        "width": 540,
+        "height": 960,
+        "has_audio": true,
+        "black_seconds": 0.0,
+        "freeze_seconds": 0.0,
+        "mean_luma": 46.8,
+        "contrast": 71.9,
+        "edge_energy": 2.21,
+        "motion": 4.21,
+        "dark_ratio": 0.0,
+        "bright_ratio": 0.0,
+        "frame_count": 5,
+        "blur_ratio": 1.0,
+        "blur_frames": 5,
+        "blur_basis": "per_frame",
+        "edge_min": 1.91,
+        "edge_p25": 2.07,
+        "edge_median": 2.19
+      },
+      "letterbox": null,
+      "identity": null
+    },
+    "contain_letterbox_exempt": {
+      "score": 100,
+      "technical_score": 100,
+      "passed": true,
+      "threshold": 75,
+      "issues": [],
+      "blocked_by": [],
+      "options": {
+        "blur_hard_fail": false,
+        "letterbox_exempt": true
+      },
+      "metrics": {
+        "duration": 2.5,
+        "width": 540,
+        "height": 960,
+        "has_audio": true,
+        "black_seconds": 0.0,
+        "freeze_seconds": 0.0,
+        "mean_luma": 147.7,
+        "contrast": 37.3,
+        "edge_energy": 5.18,
+        "motion": 13.29,
+        "dark_ratio": 0.0,
+        "bright_ratio": 0.0,
+        "frame_count": 5,
+        "blur_ratio": 0.0,
+        "blur_frames": 0,
+        "blur_basis": "per_frame",
+        "edge_min": 4.28,
+        "edge_p25": 4.74,
+        "edge_median": 5.1
+      },
+      "letterbox": {
+        "detected": true,
+        "exempted": true,
+        "top": 328,
+        "bottom": 328,
+        "left": 0,
+        "right": 0,
+        "effective_area_ratio": 0.317,
+        "reason": "已裁掉黑边后在有效画面上统计",
+        "effective_width": 540,
+        "effective_height": 304
+      },
+      "identity": null
+    },
+    "black_letterbox_exempt": {
+      "score": 33,
+      "technical_score": 33,
+      "passed": false,
+      "threshold": 75,
+      "issues": [
+        "大面积黑场或整体过暗",
+        "对比度偏低，画面发灰",
+        "画面疑似持续模糊",
+        "疑似长时间静帧或动作停滞"
+      ],
+      "blocked_by": [],
+      "options": {
+        "blur_hard_fail": false,
+        "letterbox_exempt": true
+      },
+      "metrics": {
+        "duration": 2.5,
+        "width": 540,
+        "height": 960,
+        "has_audio": true,
+        "black_seconds": 2.47,
+        "freeze_seconds": 2.5,
+        "mean_luma": 0.0,
+        "contrast": 0.0,
+        "edge_energy": 0.0,
+        "motion": 0.0,
+        "dark_ratio": 1.0,
+        "bright_ratio": 0.0,
+        "frame_count": 5,
+        "blur_ratio": 1.0,
+        "blur_frames": 5,
+        "blur_basis": "per_frame",
+        "edge_min": 0.0,
+        "edge_p25": 0.0,
+        "edge_median": 0.0
+      },
+      "letterbox": {
+        "detected": false,
+        "exempted": false,
+        "top": 0,
+        "bottom": 0,
+        "left": 0,
+        "right": 0,
+        "effective_area_ratio": 0.0,
+        "reason": "整帧近乎全黑，不按黑边豁免",
+        "effective_width": 540,
+        "effective_height": 960
       },
       "identity": null
     },
@@ -229,6 +513,11 @@
         "画面疑似持续模糊",
         "疑似长时间静帧或动作停滞"
       ],
+      "blocked_by": [],
+      "options": {
+        "blur_hard_fail": false,
+        "letterbox_exempt": false
+      },
       "metrics": {
         "duration": 2.5,
         "width": 540,
@@ -241,8 +530,16 @@
         "edge_energy": 0.0,
         "motion": 0.0,
         "dark_ratio": 0.0,
-        "bright_ratio": 0.0
+        "bright_ratio": 0.0,
+        "frame_count": 5,
+        "blur_ratio": 1.0,
+        "blur_frames": 5,
+        "blur_basis": "per_frame",
+        "edge_min": 0.0,
+        "edge_p25": 0.0,
+        "edge_median": 0.0
       },
+      "letterbox": null,
       "identity": null
     }
   },
@@ -286,6 +583,339 @@
       "质检得分 85/90.0：画面疑似持续模糊"
     ]
   },
+  "blur_hard_fail_retry_demo": {
+    "scenario": "blur_hard_fail 开启：模糊片 85 分仍不通过（blocked_by blur）-> 带反馈重试 -> 通过",
+    "passed": true,
+    "attempts": 2,
+    "feedback_history": [
+      "质检得分 85/75.0：画面疑似持续模糊"
+    ],
+    "history": [
+      {
+        "attempt": 1,
+        "score": 85,
+        "passed": false,
+        "blocked_by": [
+          "blur"
+        ],
+        "issues": [
+          "画面疑似持续模糊"
+        ]
+      },
+      {
+        "attempt": 2,
+        "score": 100,
+        "passed": true,
+        "blocked_by": [],
+        "issues": []
+      }
+    ]
+  },
+  "switches_demo": {
+    "scenario": "blur_hard_fail / letterbox_exempt 默认都关；开启后对比同一素材",
+    "blur": {
+      "default": {
+        "score": 85,
+        "technical_score": 85,
+        "passed": true,
+        "threshold": 75,
+        "issues": [
+          "画面疑似持续模糊"
+        ],
+        "blocked_by": [],
+        "options": {
+          "blur_hard_fail": false,
+          "letterbox_exempt": false
+        },
+        "metrics": {
+          "duration": 2.5,
+          "width": 540,
+          "height": 960,
+          "has_audio": true,
+          "black_seconds": 0.0,
+          "freeze_seconds": 0.0,
+          "mean_luma": 128.9,
+          "contrast": 34.2,
+          "edge_energy": 0.77,
+          "motion": 6.11,
+          "dark_ratio": 0.0,
+          "bright_ratio": 0.0,
+          "frame_count": 5,
+          "blur_ratio": 1.0,
+          "blur_frames": 5,
+          "blur_basis": "per_frame",
+          "edge_min": 0.72,
+          "edge_p25": 0.74,
+          "edge_median": 0.78
+        },
+        "letterbox": null,
+        "identity": null
+      },
+      "blur_hard_fail": {
+        "score": 85,
+        "technical_score": 85,
+        "passed": false,
+        "threshold": 75,
+        "issues": [
+          "画面疑似持续模糊"
+        ],
+        "blocked_by": [
+          "blur"
+        ],
+        "options": {
+          "blur_hard_fail": true,
+          "letterbox_exempt": false
+        },
+        "metrics": {
+          "duration": 2.5,
+          "width": 540,
+          "height": 960,
+          "has_audio": true,
+          "black_seconds": 0.0,
+          "freeze_seconds": 0.0,
+          "mean_luma": 128.9,
+          "contrast": 34.2,
+          "edge_energy": 0.77,
+          "motion": 6.11,
+          "dark_ratio": 0.0,
+          "bright_ratio": 0.0,
+          "frame_count": 5,
+          "blur_ratio": 1.0,
+          "blur_frames": 5,
+          "blur_basis": "per_frame",
+          "edge_min": 0.72,
+          "edge_p25": 0.74,
+          "edge_median": 0.78
+        },
+        "letterbox": null,
+        "identity": null
+      }
+    },
+    "contain_letterbox": {
+      "default": {
+        "score": 85,
+        "technical_score": 85,
+        "passed": true,
+        "threshold": 75,
+        "issues": [
+          "画面疑似持续模糊"
+        ],
+        "blocked_by": [],
+        "options": {
+          "blur_hard_fail": false,
+          "letterbox_exempt": false
+        },
+        "metrics": {
+          "duration": 2.5,
+          "width": 540,
+          "height": 960,
+          "has_audio": true,
+          "black_seconds": 0.0,
+          "freeze_seconds": 0.0,
+          "mean_luma": 46.8,
+          "contrast": 71.9,
+          "edge_energy": 2.21,
+          "motion": 4.21,
+          "dark_ratio": 0.0,
+          "bright_ratio": 0.0,
+          "frame_count": 5,
+          "blur_ratio": 1.0,
+          "blur_frames": 5,
+          "blur_basis": "per_frame",
+          "edge_min": 1.91,
+          "edge_p25": 2.07,
+          "edge_median": 2.19
+        },
+        "letterbox": null,
+        "identity": null
+      },
+      "letterbox_exempt": {
+        "score": 100,
+        "technical_score": 100,
+        "passed": true,
+        "threshold": 75,
+        "issues": [],
+        "blocked_by": [],
+        "options": {
+          "blur_hard_fail": false,
+          "letterbox_exempt": true
+        },
+        "metrics": {
+          "duration": 2.5,
+          "width": 540,
+          "height": 960,
+          "has_audio": true,
+          "black_seconds": 0.0,
+          "freeze_seconds": 0.0,
+          "mean_luma": 147.7,
+          "contrast": 37.3,
+          "edge_energy": 5.18,
+          "motion": 13.29,
+          "dark_ratio": 0.0,
+          "bright_ratio": 0.0,
+          "frame_count": 5,
+          "blur_ratio": 0.0,
+          "blur_frames": 0,
+          "blur_basis": "per_frame",
+          "edge_min": 4.28,
+          "edge_p25": 4.74,
+          "edge_median": 5.1
+        },
+        "letterbox": {
+          "detected": true,
+          "exempted": true,
+          "top": 328,
+          "bottom": 328,
+          "left": 0,
+          "right": 0,
+          "effective_area_ratio": 0.317,
+          "reason": "已裁掉黑边后在有效画面上统计",
+          "effective_width": 540,
+          "effective_height": 304
+        },
+        "identity": null
+      }
+    },
+    "black_letterbox": {
+      "default": {
+        "score": 33,
+        "technical_score": 33,
+        "passed": false,
+        "threshold": 75,
+        "issues": [
+          "大面积黑场或整体过暗",
+          "对比度偏低，画面发灰",
+          "画面疑似持续模糊",
+          "疑似长时间静帧或动作停滞"
+        ],
+        "blocked_by": [],
+        "options": {
+          "blur_hard_fail": false,
+          "letterbox_exempt": false
+        },
+        "metrics": {
+          "duration": 2.5,
+          "width": 540,
+          "height": 960,
+          "has_audio": true,
+          "black_seconds": 2.47,
+          "freeze_seconds": 2.5,
+          "mean_luma": 0.0,
+          "contrast": 0.0,
+          "edge_energy": 0.0,
+          "motion": 0.0,
+          "dark_ratio": 1.0,
+          "bright_ratio": 0.0,
+          "frame_count": 5,
+          "blur_ratio": 1.0,
+          "blur_frames": 5,
+          "blur_basis": "per_frame",
+          "edge_min": 0.0,
+          "edge_p25": 0.0,
+          "edge_median": 0.0
+        },
+        "letterbox": null,
+        "identity": null
+      },
+      "letterbox_exempt": {
+        "score": 33,
+        "technical_score": 33,
+        "passed": false,
+        "threshold": 75,
+        "issues": [
+          "大面积黑场或整体过暗",
+          "对比度偏低，画面发灰",
+          "画面疑似持续模糊",
+          "疑似长时间静帧或动作停滞"
+        ],
+        "blocked_by": [],
+        "options": {
+          "blur_hard_fail": false,
+          "letterbox_exempt": true
+        },
+        "metrics": {
+          "duration": 2.5,
+          "width": 540,
+          "height": 960,
+          "has_audio": true,
+          "black_seconds": 2.47,
+          "freeze_seconds": 2.5,
+          "mean_luma": 0.0,
+          "contrast": 0.0,
+          "edge_energy": 0.0,
+          "motion": 0.0,
+          "dark_ratio": 1.0,
+          "bright_ratio": 0.0,
+          "frame_count": 5,
+          "blur_ratio": 1.0,
+          "blur_frames": 5,
+          "blur_basis": "per_frame",
+          "edge_min": 0.0,
+          "edge_p25": 0.0,
+          "edge_median": 0.0
+        },
+        "letterbox": {
+          "detected": false,
+          "exempted": false,
+          "top": 0,
+          "bottom": 0,
+          "left": 0,
+          "right": 0,
+          "effective_area_ratio": 0.0,
+          "reason": "整帧近乎全黑，不按黑边豁免",
+          "effective_width": 540,
+          "effective_height": 960
+        },
+        "identity": null
+      }
+    },
+    "real_sample_both_on": {
+      "score": 100,
+      "technical_score": 100,
+      "passed": true,
+      "threshold": 75,
+      "issues": [],
+      "blocked_by": [],
+      "options": {
+        "blur_hard_fail": true,
+        "letterbox_exempt": true
+      },
+      "metrics": {
+        "duration": 5.0,
+        "width": 720,
+        "height": 1280,
+        "has_audio": true,
+        "black_seconds": 0.0,
+        "freeze_seconds": 0.0,
+        "mean_luma": 74.8,
+        "contrast": 35.9,
+        "edge_energy": 6.65,
+        "motion": 25.8,
+        "dark_ratio": 0.0,
+        "bright_ratio": 0.0,
+        "frame_count": 10,
+        "blur_ratio": 0.0,
+        "blur_frames": 0,
+        "blur_basis": "per_frame",
+        "edge_min": 5.91,
+        "edge_p25": 6.56,
+        "edge_median": 6.63
+      },
+      "letterbox": {
+        "detected": false,
+        "exempted": false,
+        "top": 0,
+        "bottom": 0,
+        "left": 0,
+        "right": 0,
+        "effective_area_ratio": 1.0,
+        "reason": "未检测到黑边",
+        "effective_width": 720,
+        "effective_height": 1280
+      },
+      "identity": null
+    }
+  },
   "export_demo": {
     "timeline_clips": [
       {
@@ -297,7 +927,7 @@
         "transition_to_next": "fade"
       },
       {
-        "path": "/tmp/p4-qcdemo-cx3wts1t/good.mp4",
+        "path": "/tmp/p4-qcdemo-pgzfl5b_/good.mp4",
         "in": 0.2,
         "out": 2.3,
         "volume": 1.0,
@@ -327,6 +957,11 @@
       "passed": true,
       "threshold": 75,
       "issues": [],
+      "blocked_by": [],
+      "options": {
+        "blur_hard_fail": false,
+        "letterbox_exempt": false
+      },
       "metrics": {
         "duration": 5.2,
         "width": 540,
@@ -339,10 +974,80 @@
         "edge_energy": 5.35,
         "motion": 25.82,
         "dark_ratio": 0.0,
-        "bright_ratio": 0.0
+        "bright_ratio": 0.0,
+        "frame_count": 10,
+        "blur_ratio": 0.0,
+        "blur_frames": 0,
+        "blur_basis": "per_frame",
+        "edge_min": 3.95,
+        "edge_p25": 4.93,
+        "edge_median": 5.73
+      },
+      "letterbox": null,
+      "identity": null
+    },
+    "output": "/tmp/p4-qcdemo-pgzfl5b_/demo-cut.mp4"
+  },
+  "contain_export_demo": {
+    "scenario": "横屏素材 fit=contain 进竖屏：默认按全幅统计会报模糊，quality_letterbox_exempt=True 裁掉黑边后 100 分",
+    "fit": "contain",
+    "probe": {
+      "duration": 2.0,
+      "width": 540,
+      "height": 960,
+      "video_codec": "h264",
+      "audio_codec": "aac",
+      "has_audio": true,
+      "sample_rate": 48000,
+      "subtitle_streams": 0,
+      "size": 59829
+    },
+    "quality": {
+      "score": 100,
+      "technical_score": 100,
+      "passed": true,
+      "threshold": 75,
+      "issues": [],
+      "blocked_by": [],
+      "options": {
+        "blur_hard_fail": false,
+        "letterbox_exempt": true
+      },
+      "metrics": {
+        "duration": 2.0,
+        "width": 540,
+        "height": 960,
+        "has_audio": true,
+        "black_seconds": 0.0,
+        "freeze_seconds": 0.0,
+        "mean_luma": 148.8,
+        "contrast": 35.8,
+        "edge_energy": 4.69,
+        "motion": 12.39,
+        "dark_ratio": 0.0,
+        "bright_ratio": 0.0,
+        "frame_count": 4,
+        "blur_ratio": 0.0,
+        "blur_frames": 0,
+        "blur_basis": "per_frame",
+        "edge_min": 4.1,
+        "edge_p25": 4.41,
+        "edge_median": 4.62
+      },
+      "letterbox": {
+        "detected": true,
+        "exempted": true,
+        "top": 328,
+        "bottom": 328,
+        "left": 0,
+        "right": 0,
+        "effective_area_ratio": 0.317,
+        "reason": "已裁掉黑边后在有效画面上统计",
+        "effective_width": 540,
+        "effective_height": 304
       },
       "identity": null
     },
-    "output": "/tmp/p4-qcdemo-cx3wts1t/demo-cut.mp4"
+    "output": "/tmp/p4-qcdemo-pgzfl5b_/contain-out.mp4"
   }
 }

@@ -213,6 +213,26 @@ check("画幅: cover 横屏素材裁切铺满、角落有画面",
 check("画幅: contain 比 cover 更容易触发黑场占比升高（记录差异）",
       True)
 
+# --- 质检开关透传：quality_blur_hard_fail / quality_letterbox_exempt ---
+m_lb = render(tl_contain, TMP / "contain_lb.mp4", preset="preview",
+              quality=True, quality_letterbox_exempt=True)
+q_lb = m_lb["quality"] or {}
+check("质检开关: quality_letterbox_exempt 透传并豁免黑边",
+      q_lb.get("passed") is True and q_lb.get("score") == 100
+      and q_lb.get("letterbox", {}).get("exempted") is True
+      and q_lb.get("options", {}).get("letterbox_exempt") is True
+      and q_lb.get("options", {}).get("blur_hard_fail") is False,
+      str(q_lb.get("letterbox")) + str(q_lb.get("issues")))
+m_hard = render(tl_contain, TMP / "contain_hard.mp4", preset="preview",
+                quality=True, quality_blur_hard_fail=True)
+q_hard = m_hard["quality"] or {}
+check("质检开关: quality_blur_hard_fail 透传（黑边片判模糊即不通过）",
+      q_hard.get("passed") is False
+      and q_hard.get("options", {}).get("blur_hard_fail") is True
+      and "blur" in q_hard.get("blocked_by", [])
+      and "画面疑似持续模糊" in q_hard.get("issues", []),
+      str(q_hard.get("blocked_by")) + str(q_hard.get("options")))
+
 # --- 原声音量：逐镜头 volume 0 静音 / 1 原声 ---
 m_mute = render(timeline_from_storyboard(
     [{"path": clip_a, "volume": 0.0}]), TMP / "mute.mp4", preset="preview")
@@ -279,6 +299,31 @@ check("CLI: compose.py --fit contain --poster --quality 冒烟",
       proc.stderr[-400:])
 check("CLI: 输出 540x960 且带软字幕", cli_manifest.get("probe", {}).get("width")
       == 540 and cli_manifest.get("probe", {}).get("subtitle_streams", 0) >= 1)
+
+tl_lb = TMP / "tl_lb.json"
+tl_lb.write_text(json.dumps(timeline_from_storyboard(
+    [{"path": clip_b, "out": 2.0}], fit="contain", title="lb"),
+    ensure_ascii=False), encoding="utf-8")
+out_lb = TMP / "cli_lb.mp4"
+proc = subprocess.run(
+    [sys.executable, str(HERE / "compose.py"), str(tl_lb), "--out",
+     str(out_lb), "--preset", "preview", "--quality",
+     "--quality-letterbox-exempt", "--quality-blur-hard-fail"],
+    capture_output=True, text=True)
+cli_lb = {}
+if proc.returncode == 0:
+    try:
+        cli_lb = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        cli_lb = {}
+q_cli = cli_lb.get("quality") or {}
+check("CLI: --quality-letterbox-exempt/--quality-blur-hard-fail 透传",
+      proc.returncode == 0 and q_cli.get("passed") is True
+      and q_cli.get("score") == 100
+      and q_cli.get("letterbox", {}).get("exempted") is True
+      and q_cli.get("options") == {"blur_hard_fail": True,
+                                   "letterbox_exempt": True},
+      proc.stderr[-300:] + str(q_cli.get("options")))
 
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

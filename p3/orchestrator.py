@@ -875,6 +875,10 @@ def main():
                    help="单镜生成后自动质检（p4 质检闸门）")
     p.add_argument("--quality-threshold", type=float, default=75)
     p.add_argument("--quality-retries", type=int, default=1)
+    p.add_argument("--quality-blur-hard-fail", action="store_true",
+                   help="模糊单独硬拦：判模糊即不通过（默认关）")
+    p.add_argument("--quality-letterbox-exempt", action="store_true",
+                   help="黑边豁免：先裁掉纯黑边再统计（默认关）")
     p = sub.add_parser("append"); p.add_argument("project", type=int)
     p.add_argument("brief")
     p = sub.add_parser("fix-prompt"); p.add_argument("shot", type=int)
@@ -923,7 +927,9 @@ def main():
             if a.quality:
                 from quality_gate import ShotQualityGate
                 orch.quality_gate = ShotQualityGate(
-                    threshold=a.quality_threshold, max_retries=a.quality_retries)
+                    threshold=a.quality_threshold, max_retries=a.quality_retries,
+                    blur_hard_fail=a.quality_blur_hard_fail,
+                    letterbox_exempt=a.quality_letterbox_exempt)
             client = AdapterClient(a.adapter, a.api_key)
             _print(orch.run_queue(a.project, a.episode, client))
         elif a.cmd == "append":
