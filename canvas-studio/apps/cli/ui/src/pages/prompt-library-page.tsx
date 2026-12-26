@@ -135,7 +135,7 @@ const STORAGE_KEY_ACTIVE_SHOT = "muse_studio_active_shot_v1";
 const PAGE_SIZE = 24;
 const ORIGIN_LABELS: Record<string, string> = {
     muse_space: "Muse Space 案例库（原有）",
-    awesome_muse_v2: "awesome-muse-video-2-prompts（独立来源）",
+    awesome_muse_v2: "awesome-muse-prompts（独立来源）",
 };
 function originLabel(key: string): string {
     return ORIGIN_LABELS[key] ?? key;
@@ -793,7 +793,7 @@ export default function PromptLibraryPage() {
                                                             : "bg-amber-50 text-amber-800"
                                                     }`}
                                                 >
-                                                    {isAwesome ? "独立来源 · awesome_muse_v2" : "Muse Space 案例库"}
+                                                    {isAwesome ? "独立来源 · awesome-muse-prompts" : "Muse Space 案例库"}
                                                 </span>
                                                 <span className="rounded-md bg-zinc-100 px-2 py-0.5 text-[11px] text-zinc-600">
                                                     {item.category}
