@@ -103,6 +103,10 @@ class Config:
     video_timeout: int = field(default_factory=lambda: int(_env("MUSE2API_VIDEO_TIMEOUT", "600")))
     chat_timeout: int = field(default_factory=lambda: int(_env("MUSE2API_CHAT_TIMEOUT", "300")))
     max_concurrency: int = field(default_factory=lambda: max(1, int(_env("MUSE2API_CONCURRENCY", "8"))))
+    # 账号额度冷却：额度面板的 weekly_reset 按该时区的 00:00 解释（默认 UTC，见 cooldown.py / README）
+    quota_reset_tz: str = field(default_factory=lambda: _env("MUSE2API_QUOTA_RESET_TZ", "UTC"))
+    # 单个任务最多再换几个账号重试（默认 1，与旧行为一致；额度耗尽触发的换号也计入）
+    max_failover: int = field(default_factory=lambda: max(0, int(_env("MUSE2API_MAX_FAILOVER", "1"))))
 
     # 参考图输入默认只允许调用方直接提供数据和公网 URL。
     # 仅可信单用户部署可显式设为 1 恢复服务器本地文件或私网抓取。

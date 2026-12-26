@@ -52,9 +52,12 @@ from config import CFG
 from engine import (ESSENTIAL_COOKIES, MAX_REFERENCE_IMAGE_BYTES,
                     MAX_REFERENCE_IMAGES, MAX_REFERENCE_TOTAL_BYTES,
                     REFERENCE_MIME_EXT, MuseAuthError, MuseEngine, MuseGenerationError,
-                    MuseModelRefusalError, RefImageSafetyError, reference_kind)
+                    MuseModelRefusalError, MuseQuotaExceededError, RefImageSafetyError,
+                    reference_kind)
 from engine import MuseProxyError
-from store import Store, account_expiry, min_expiry
+from store import (COOLDOWN_REASON_WEEKLY, Store, account_expiry, cooldown_state,
+                   min_expiry)
+from cooldown import format_utc, resolve_cooldown_until
 from proxy import normalize_server, request_proxy_context, split_proxy_url
 
 import sys
@@ -154,6 +157,12 @@ class AccountPoolManager:
                     acc = self.store.get_account(account_id)
                     if not acc or not acc.get("enabled", True):
                         raise MuseAuthError(f"指定账号 {account_id} 不存在或已禁用")
+                    cd = cooldown_state(acc)
+                    if cd["active"]:
+                        # 指定号不绕过额度冷却：直接拒绝并说明，避免再白失败一次
+                        raise MuseGenerationError(
+                            f"指定账号 {acc.get('label') or account_id} 处于额度冷却中"
+                            f"（至 {format_utc(cd['until'])}），请先在管理台解除冷却或改用其他账号")
                     if account_id not in self.busy_accounts:
                         self.busy_accounts.add(account_id)
                         return acc
@@ -173,6 +182,12 @@ class AccountPoolManager:
                 live = [a for a in self.store.accounts if a.get("enabled", True) and a.get("cookies")]
                 if not live:
                     raise MuseAuthError("没有可用账号，请先在管理页面导入 cookie")
+                # 全部可用账号都在额度冷却中：不必空等到超时，直接说清楚
+                if all(cooldown_state(a)["active"] for a in live):
+                    ends = [int(a.get("cooldown_until") or 0) for a in live]
+                    raise MuseGenerationError(
+                        f"所有账号均处于额度冷却中，最早 {format_utc(min(ends))} 解除；"
+                        "可在管理台手动解除冷却")
 
                 self.cond.wait(timeout=min(remaining, 0.5))
 
@@ -188,6 +203,72 @@ GEN_LOCK = ConcurrencyLock(limit=CFG.max_concurrency)
 ACCOUNT_POOL = AccountPoolManager(store)
 IMAGE_TASK_LOCK = threading.Lock()
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+# ------------------------- 账号额度冷却 -------------------------
+# 规则（详见 README「账号额度冷却」）：
+#   触发：上游明确提示额度耗尽（MuseQuotaExceededError），或新鲜额度快照 weekly_used_pct >= 100
+#         且没有可用的额外代币（extra_left）。
+#   时长：额度快照里的 weekly_reset 解析成具体时间（默认按 UTC 00:00，见 cooldown.py）；
+#         读不到就回退到下一个周一 00:00 UTC。
+#   范围：整个账号（协议层无法区分视频/图片/对话通道，见 README 的 P2 说明）。
+def _extra_quota_available(quota: dict | None) -> bool:
+    """额度快照里是否还有可用的额外代币（例如 "1B tokens left"）。"""
+    if not quota:
+        return False
+    left = quota.get("extra_left")
+    if left:
+        m = re.search(r"(\d+(?:\.\d+)?)", str(left))
+        if not m:
+            return True  # 有文案但读不出数字（如 Unlimited）：保守认为仍有额外额度
+        try:
+            return float(m.group(1)) > 0
+        except ValueError:
+            return False
+    pct = quota.get("extra_used_pct")
+    if pct is not None:
+        try:
+            return float(pct) < 100
+        except (TypeError, ValueError):
+            return False
+    return False
+
+
+def _cool_account_for_quota(aid: str, quota: dict | None = None, *,
+                            source: str = "upstream_error") -> dict | None:
+    """把账号标记为「周额度耗尽」冷却（写入 accounts.json，重启不丢）。"""
+    acc = store.get_account(aid)
+    if not acc:
+        return None
+    quota = quota if quota else (acc.get("quota") or {})
+    now = int(time.time())
+    reset_hint = str(quota.get("weekly_reset") or "")
+    until, basis = resolve_cooldown_until(reset_hint, now, tz_name=CFG.quota_reset_tz)
+    updated = store.set_cooldown(
+        aid, until, reason=COOLDOWN_REASON_WEEKLY, scope="all", source=source,
+        basis=basis, reset_hint=reset_hint, note=f"额度耗尽，冷却至 {format_utc(until)}")
+    log.warning("账号 %s (%s) 额度耗尽 → 冷却至 %s（依据：%s，来源：%s）",
+                acc.get("label"), aid, format_utc(until), basis, source)
+    return updated
+
+
+def _apply_quota_snapshot(aid: str, quota: dict | None,
+                          source: str = "quota_snapshot") -> dict | None:
+    """写入新的额度快照后调用：用尽（且无额外额度）→ 冷却；快照显示已恢复 → 自动解除冷却。"""
+    if not quota or not quota.get("found"):
+        return None
+    try:
+        pct = float(quota.get("weekly_used_pct"))
+    except (TypeError, ValueError):
+        pct = None
+    if pct is not None and pct >= 100 and not _extra_quota_available(quota):
+        return _cool_account_for_quota(aid, quota, source=source)
+    acc = store.get_account(aid)
+    if acc and acc.get("cooldown_reason") == COOLDOWN_REASON_WEEKLY and cooldown_state(acc)["active"]:
+        log.info("账号 %s (%s) 的新额度快照显示周额度已恢复（%s%%），自动解除冷却",
+                 acc.get("label"), aid, quota.get("weekly_used_pct"))
+        return store.clear_cooldown(aid, note="额度快照显示周额度已恢复，已自动解除冷却")
+    return None
 
 
 def _bind_account_proxy(account: dict):
@@ -385,7 +466,7 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
         last_exc = None
         leased_id = None
         try:
-            for attempt in range(2):
+            for attempt in range(1 + CFG.max_failover):
                 if stop_event.is_set():
                     return
                 if attempt > 0:
@@ -406,8 +487,12 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
                     cur_exp = alt.get("cookies_exp")
                     log.info("【对话自动切号】切换到备用账号 %s (%s) 重试...", alt.get("label"), cur_id)
                 elif cur_id:
-                    ACCOUNT_POOL.acquire(account_id=cur_id, timeout=timeout)
-                    leased_id = cur_id
+                    try:
+                        ACCOUNT_POOL.acquire(account_id=cur_id, timeout=timeout)
+                        leased_id = cur_id
+                    except Exception as exc:  # noqa: BLE001 - 例如选号后被别的任务冷却/占用
+                        last_exc = exc
+                        break
 
                 yielded = False
                 try:
@@ -437,6 +522,14 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
                     last_exc = exc
                     if cur_id:
                         store.mark(cur_id, False, str(exc))
+                    engine.close_current_page()
+                    if yielded:
+                        break
+                except MuseQuotaExceededError as exc:
+                    # 额度耗尽：该账号进入冷却（换号重试由上面的 attempt 循环负责）
+                    last_exc = exc
+                    if cur_id:
+                        _cool_account_for_quota(cur_id, source="upstream_error")
                     engine.close_current_page()
                     if yielded:
                         break
@@ -1129,7 +1222,7 @@ def _run_generation_locked(prompt: str, kind: str, timeout: int,
     cur_acc = acc
     last_exc = None
     try:
-        for attempt in range(2):
+        for attempt in range(1 + CFG.max_failover):
             if deadline is not None and time.monotonic() >= deadline:
                 raise MuseGenerationError("任务总等待时限已到，停止重试")
             if attempt > 0:
@@ -1142,7 +1235,12 @@ def _run_generation_locked(prompt: str, kind: str, timeout: int,
                 rem = int(deadline - time.monotonic()) if deadline is not None else timeout
                 if rem <= 0:
                     break
-                alt = ACCOUNT_POOL.acquire(rotate=True, force_rotate=True, timeout=rem)
+                try:
+                    alt = ACCOUNT_POOL.acquire(rotate=True, force_rotate=True, timeout=rem)
+                except MuseGenerationError as exc:
+                    # 例如剩下的账号全部在额度冷却中：保留原始失败原因，不再空等
+                    log.warning("换号重试失败，停止重试: %s", exc)
+                    break
                 if not alt or (old_id and alt["id"] == old_id):
                     if alt:
                         cur_acc = alt
@@ -1179,6 +1277,11 @@ def _run_generation_locked(prompt: str, kind: str, timeout: int,
                 last_exc = exc
                 store.touch_keepalive(cur_acc["id"], None, f"代理异常: {str(exc)[:160]}")
                 engine.close_current_page()
+            except MuseQuotaExceededError as exc:
+                # 额度耗尽：本次任务照常换号重试；该账号进入冷却，冷却结束前不再参与选号
+                last_exc = exc
+                _cool_account_for_quota(cur_acc["id"], source="upstream_error")
+                engine.close_current_page()
             except MuseGenerationError as exc:
                 last_exc = exc
                 store.mark(cur_acc["id"], True, f"任务异常: {str(exc)[:60]}")
@@ -1206,8 +1309,11 @@ def healthz():
 @app.get("/readyz")
 def readyz():
     accs = [a for a in store.list_accounts() if a.get("enabled", True)]
+    cooling = [a for a in accs if (a.get("cooldown") or {}).get("active")]
     return {"status": "ready" if accs else "no_account",
             "accounts": len(accs),
+            "available": len(accs) - len(cooling),
+            "cooling": len(cooling),
             "browser_running": bool(engine.proc and engine.proc.poll() is None)}
 
 
@@ -2054,6 +2160,7 @@ async def test_account(aid: str, _=Depends(auth)):
                     if quota.get("found"):
                         quota["checked_at"] = int(time.time())
                         store.update_account(aid, quota=quota)
+                        _apply_quota_snapshot(aid, quota, source="test")
                     else:
                         quota_error = "额度面板未读到有效数据；旧缓存未覆盖"
                         quota = None
@@ -2093,6 +2200,8 @@ def update_cookies(aid: str, payload: dict = Body(...), _=Depends(auth)):
            if _pos(v)}
     # 补入的是「全新会话」的 cookie，有效期估算锚点必须重置到当下，
     # 否则会沿用旧会话的锚点，把剩余天数算少。
+    # 换了新会话就是另一个账号身份，旧的额度冷却不再适用，一并解除。
+    store.clear_cooldown(aid)
     acc = store.update_account(aid, cookies=cookies, ok=None,
                                note="已更新 cookie",
                                expiry_anchor=int(time.time()),
@@ -2142,6 +2251,7 @@ async def query_quota(aid: str, _=Depends(auth)):
                 raise MuseGenerationError("额度面板未读到有效数据；旧缓存未覆盖")
             q["checked_at"] = int(time.time())
             store.update_account(aid, quota=q)
+            _apply_quota_snapshot(aid, q, source="quota_query")
             return q
 
     try:
@@ -2165,6 +2275,23 @@ async def query_any_quota(_=Depends(auth)):
     if not acc:
         raise HTTPException(400, "没有可用账号")
     return await query_quota(acc["id"], _)
+
+
+@app.post("/admin/accounts/{aid}/cooldown/release")
+@app.delete("/admin/accounts/{aid}/cooldown")
+def release_account_cooldown(aid: str, _=Depends(auth)):
+    """手动解除账号的额度冷却：立即重新进入最久未用队列。"""
+    acc = store.get_account(aid)
+    if not acc:
+        raise HTTPException(404, "账号不存在")
+    was = cooldown_state(acc)
+    updated = store.clear_cooldown(aid, note="管理台手动解除冷却")
+    if was["active"]:
+        log.info("管理台手动解除账号 %s (%s) 的额度冷却（原定至 %s）",
+                 acc.get("label"), aid, format_utc(was["until"]))
+    return {"ok": True, "id": aid, "was_cooling": was["active"],
+            "released_until": was["until"] if was["active"] else None,
+            "account": store.public_account(updated)}
 
 
 # ------------------------- 管理：接入信息 / API Key -------------------------
@@ -2403,6 +2530,7 @@ def _probe_account_sync(aid: str, check_quota: bool = False) -> dict:
                         raise MuseGenerationError("额度面板未读到有效数据；旧缓存未覆盖")
                     quota["checked_at"] = int(time.time())
                     store.update_account(aid, quota=quota)
+                    _apply_quota_snapshot(aid, quota, source="keepalive")
                 except Exception as qe:  # noqa: BLE001
                     log.warning("读取账号 %s 额度失败: %s", aid, qe)
                 finally:

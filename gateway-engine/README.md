@@ -226,6 +226,65 @@ Authorization: Bearer <MUSE2API_KEY>
 
 **English:** Each account can use its own HTTP proxy with optional Basic authentication or a SOCKS5 proxy with optional username/password authentication. Select **Use a proxy**, paste a full URL such as `socks5://your-user:your-password@proxy.example.com:1080`, and click **Test connection** immediately. Saving and reopening are not required. Tests of a different unsaved route leave the saved route, account health and saved test status unchanged. Testing the exact saved configuration updates its connectivity record; click **Save** separately to apply the route. Manual credential fields remain optional. Credentials in the URL take precedence; percent-encode special characters. Both `socks5://` and `socks5h://` proxy origins are accepted, and target hostnames are resolved by the proxy. HTTPS sites are supported; HTTPS proxy endpoints, VLESS/VMess and subscription URLs are not supported directly. The proxy address must be reachable from the deployment server. A proxy failure never falls back to direct access. Unconfigured accounts retain their existing network behavior. Active accounts cannot change proxies (HTTP 409); the next request recreates the context after a saved change. Keep the password blank only to preserve it with an unchanged server and username. Neither API responses nor logs expose it. Saving the exact configuration may adopt a server-observed result from the last five minutes in the same process, bound to the account, route, credentials and cookies. Changed/expired inputs never inherit success, and failed results remain failed. The test API accepts an optional `{"proxy":{"server":"socks5://your-user:your-password@proxy.example.com:1080"}}` body for a draft test; an empty body retains saved-proxy testing. The proxy test reports connectivity, egress IP and Muse session status separately; it does not prove generation capability or replace the account's browser test.
 
+### 账号额度冷却 / Quota cooldown
+
+某个账号**周额度耗尽**后会自动进入冷却：本次任务照常换号重试（仍受 `MUSE2API_MAX_FAILOVER` 约束），该账号在冷却结束前**不再参与选号**，避免下一轮又被抽中、白失败一次。
+
+**触发条件（满足任一即冷却）**
+
+1. 生成时上游明确返回额度不足（如回复或错误文本命中「额度不足 / 积分不足 / out of credits / 达到上限 / token limit」）。
+2. 额度快照 `weekly_used_pct >= 100` 且没有可用额外额度（`extra_left` 为空或 `0`）。快照来自 `POST /admin/accounts/{id}/test`、`POST /admin/accounts/{id}/quota` 与保活检测。
+
+**冷却到什么时间（P1，时区写死为 UTC）**
+
+优先解析额度面板里的 `weekly_reset` 文本（如 `Jan 2`、`January 2 at 14:30`、`2027-01-02`、`01-02`、`1月2日`、`Monday`）为具体时刻：按 **UTC** 时区、当天 `00:00:00` 解释；没写年份时取**最近的将来**（若今年该日期已过则顺延到明年）；若解析出的日期就是今天且 `00:00` 已过，则冷却到今天 `23:59:59 UTC`。时区可用 `MUSE2API_QUOTA_RESET_TZ` 覆盖（默认 `UTC`）。
+
+若文本无法解析，或算出的时刻距现在超过 8 天（视为过期快照），回退为**下一个周一 `00:00:00 UTC`**（严格晚于当前时间）。冷却依据记录在 `cooldown_basis`：`weekly_reset` 或 `fallback_next_monday`。
+
+**持久化字段（写入 `data/accounts.json` 的账号记录，重启不丢）**
+
+| 字段 | 说明 |
+|---|---|
+| `cooldown_until` | 冷却截止时间（unix 秒）；到期即自动恢复，字段在下次选号/列表/统计时清理 |
+| `cooldown_reason` | 原因，目前为 `weekly_quota_exhausted` |
+| `cooldown_scope` | 作用范围，目前固定为 `all`（整号冷却） |
+| `cooldown_source` | 触发来源：`upstream_error` / `quota_snapshot` / `test` / `quota_query` / `keepalive` |
+| `cooldown_basis` | 截止时间依据：`weekly_reset` / `fallback_next_monday` |
+| `cooldown_reset_hint` | 额度面板原始重置文案（如 `Jan 2`） |
+| `cooldown_set_at` | 进入冷却的时间（unix 秒） |
+
+已有更晚的冷却截止时间时，新触发的冷却不会把它缩短。
+
+**选号与换号**
+
+- 冷却中的账号从「可调度集合」排除，其余仍按最久未用选号。
+- 请求里显式指定冷却中的账号会直接报错：`指定账号 … 处于额度冷却中（至 …），请先在管理台解除冷却或改用其他账号`。
+- 若所有已启用账号都在冷却中，立即返回错误并给出最早解除时间，不再空等。
+- 换号次数由 `MUSE2API_MAX_FAILOVER` 控制（默认 `1`，即最多再换 1 个号，与原行为一致）；额度耗尽触发的换号计入该次数。
+
+**自动/手动解除**
+
+- 到期自动恢复。
+- 新的额度快照显示 `weekly_used_pct < 100` 时自动解除。
+- `POST /admin/accounts/{id}/cookies` 更新 cookie（换新会话）时自动解除。
+- 管理台账号行显示「⏳ 冷却中 · 剩 …」徽标与 **解除冷却** 按钮；接口：`POST /admin/accounts/{id}/cooldown/release`（或 `DELETE /admin/accounts/{id}/cooldown`），返回 `{ok, id, was_cooling, released_until, account}`。
+
+**查询接口**
+
+- `GET /admin/accounts` 每个账号新增 `cooldown` 对象：`{active, until, remaining_sec, reason, scope, source, basis, reset_hint, set_at}`。
+- `GET /admin/status` 新增 `cooling`（冷却中的账号数）。
+- `GET /readyz` 新增 `available`（当前可调度账号数）与 `cooling`。
+
+**分通道冷却（P2）：未实现。** 当前额度面板只给出 `weekly_used_pct` 与额外词元总量，上游的额度报错也不区分对话 / 生图 / 视频通道，协议层无法判定「只是视频周额度用完」还是整号用尽，因此冷却范围固定为整号（`cooldown_scope = "all"`）。
+
+回归检查（纯标准库 unittest，不启动浏览器、不访问网络）：
+
+```bash
+python3 -m unittest discover -s tests
+```
+
+**English:** When an account's weekly quota is exhausted (upstream quota error, or a fresh quota snapshot with `weekly_used_pct >= 100` and no usable extra tokens), the gateway marks that account as cooling down in `data/accounts.json`, excludes it from account selection, and fails over to another account as before (at most `MUSE2API_MAX_FAILOVER` extra attempts, default 1). The cooldown ends at the `weekly_reset` date parsed as 00:00 **UTC** (nearest future date; year rolls over when the date has passed; same-day past 00:00 means 23:59:59 UTC that day), or at the next Monday 00:00 UTC when the text cannot be parsed. The timezone can be overridden with `MUSE2API_QUOTA_RESET_TZ`. A fresh snapshot below 100%, updated cookies, the admin "Release cooldown" button (`POST /admin/accounts/{id}/cooldown/release` or `DELETE /admin/accounts/{id}/cooldown`), or expiry clears it. Per-channel cooldown is not implemented because the quota panel and upstream errors do not distinguish chat, image and video channels; `cooldown_scope` is always `all`.
+
 ---
 
 所有受保护接口均需在 Header 中携带：
@@ -402,6 +461,8 @@ Nginx 反代需把 `client_max_body_size` 调到 200M 左右，否则大素材�
 | `MUSE2API_CHAT_TIMEOUT` | `300` | 对话生成超时上限（秒） |
 | `MUSE2API_REF_IMAGE_LOCAL_FILES` | `0` | 默认禁止读取服务器本地路径；仅可信单用户部署可显式设为 `1` 恢复 |
 | `MUSE2API_REF_IMAGE_PRIVATE_FETCH` | `0` | 默认仅允许公网 URL，并逐跳检查 DNS/重定向、固定已检查 IP、不使用环境代理；显式设为 `1` 才允许私网/本机 URL |
+| `MUSE2API_QUOTA_RESET_TZ` | `UTC` | 解析额度面板 `weekly_reset`（如 `Jan 2`）时使用的 IANA 时区；文档与测试默认写死 UTC |
+| `MUSE2API_MAX_FAILOVER` | `1` | 生成失败/额度耗尽时最多再换几个账号重试（最小 `0`，即不换号） |
 
 两个开关默认均为 `0`：所有生图、图像编辑、图片任务及视频接口都禁止服务器本地路径和私网/本机 URL。Data URL、有效 Base64 和公网 URL 正常使用。只有确认调用方可信且确有需要时，才显式设为 `1` 恢复对应旧能力。
 策略拒绝、下载失败、MIME 或大小不合规都会在提交任务前返回 HTTP 400，不会创建一个随后才失败的后台任务。
@@ -410,6 +471,12 @@ Nginx 反代需把 `client_max_body_size` 调到 200M 左右，否则大素材�
 
 ```bash
 python tests/test_ref_image_safety.py
+```
+
+账号额度冷却回归检查（纯标准库 unittest，不启动浏览器、不访问网络、不使用真实账号）：
+
+```bash
+python3 -m unittest discover -s tests
 ```
 
 ---

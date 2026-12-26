@@ -30,6 +30,40 @@ def _is_pos(v) -> bool:
 # 而不是退回到 hatch_native_auth_device 的 30 天（那个不决定生死，会误导用户）。
 VML_TTL = 2 * 86400
 
+# ---------- 额度冷却 ----------
+# 冷却字段直接落在 accounts.json 的账号记录上，进程重启不丢：
+#   cooldown_until        冷却截止时间（unix 秒）；不存在或已过期即视为可调度
+#   cooldown_reason       目前只有 weekly_quota_exhausted（周额度/视频额度耗尽）
+#   cooldown_scope        作用范围，当前固定 "all"（协议层无法区分能力通道，见 README）
+#   cooldown_source       触发来源：upstream_error / quota_snapshot / test / quota_query / keepalive
+#   cooldown_basis        冷却截止时间的依据：weekly_reset（额度面板重置日）或 fallback_next_monday
+#   cooldown_reset_hint   额度面板原始文案（例如 "Jan 2"），方便管理台核对
+#   cooldown_set_at       进入冷却的时间
+COOLDOWN_FIELDS = ("cooldown_until", "cooldown_reason", "cooldown_scope",
+                   "cooldown_source", "cooldown_basis", "cooldown_reset_hint",
+                   "cooldown_set_at")
+COOLDOWN_REASON_WEEKLY = "weekly_quota_exhausted"
+
+
+def cooldown_state(account: dict | None, now: float | None = None) -> dict:
+    """计算账号当前是否处于额度冷却（只读，不落盘；冷却到期即自动恢复）。"""
+    account = account or {}
+    now = time.time() if now is None else float(now)
+    try:
+        until = int(account.get("cooldown_until") or 0)
+    except (TypeError, ValueError):
+        until = 0
+    active = until > now
+    return {"active": active,
+            "until": until or None,
+            "remaining_sec": max(0, int(until - now)) if active else 0,
+            "reason": account.get("cooldown_reason") or "",
+            "scope": account.get("cooldown_scope") or "all",
+            "source": account.get("cooldown_source") or "",
+            "basis": account.get("cooldown_basis") or "",
+            "reset_hint": account.get("cooldown_reset_hint") or "",
+            "set_at": account.get("cooldown_set_at")}
+
 
 def min_expiry(cookies_exp: dict | None) -> int | None:
     """核心 cookie 里最早过期的那个（通用兜底，不区分哪条决定寿命）。"""
@@ -129,9 +163,12 @@ class Store:
         item = {k: v for k, v in account.items() if k not in ("cookies", "proxy")}
         item["proxy"] = public_proxy(account.get("proxy"))
         item["cookie_count"] = len(account.get("cookies", {}))
+        item["cooldown"] = cooldown_state(account)
         return item
 
     def list_accounts(self) -> list[dict]:
+        with _LOCK:
+            self._clear_expired_cooldowns_locked()
         out = []
         for a in self.accounts:
             item = self.public_account(a)
@@ -145,6 +182,67 @@ class Store:
             item["expires_estimated"] = not _is_pos(ce.get("hatch_vml"))
             out.append(item)
         return out
+
+    def _clear_expired_cooldowns_locked(self, now: float | None = None) -> bool:
+        """冷却到期的账号自动恢复为可调度：清掉冷却字段并落盘。调用方须持有 _LOCK。"""
+        now = time.time() if now is None else float(now)
+        changed = False
+        for a in self.accounts:
+            try:
+                until = int(a.get("cooldown_until") or 0)
+            except (TypeError, ValueError):
+                until = 0
+            if a.get("cooldown_until") is not None and until <= now:
+                for k in COOLDOWN_FIELDS:
+                    a.pop(k, None)
+                changed = True
+        if changed:
+            _write(self.cfg.accounts_file, self.accounts)
+        return changed
+
+    def set_cooldown(self, aid: str, until: int,
+                     reason: str = COOLDOWN_REASON_WEEKLY, scope: str = "all",
+                     source: str = "", basis: str = "", reset_hint: str = "",
+                     note: str | None = None) -> dict | None:
+        """让账号进入额度冷却（直到 until）；已有更晚的冷却截止时间时不会被缩短。"""
+        with _LOCK:
+            now = int(time.time())
+            for a in self.accounts:
+                if a["id"] != aid:
+                    continue
+                until = int(until)
+                try:
+                    prev = int(a.get("cooldown_until") or 0)
+                except (TypeError, ValueError):
+                    prev = 0
+                if prev > until and prev > now:
+                    until = prev
+                a["cooldown_until"] = until
+                a["cooldown_reason"] = reason or COOLDOWN_REASON_WEEKLY
+                a["cooldown_scope"] = scope or "all"
+                a["cooldown_source"] = source or ""
+                a["cooldown_basis"] = basis or ""
+                a["cooldown_reset_hint"] = str(reset_hint or "")[:60]
+                a["cooldown_set_at"] = now
+                if note:
+                    a["note"] = note[:300]
+                _write(self.cfg.accounts_file, self.accounts)
+                return a
+        return None
+
+    def clear_cooldown(self, aid: str, note: str | None = None) -> dict | None:
+        """解除冷却（手动解除 / 新快照显示额度恢复 / 换新 cookie）。"""
+        with _LOCK:
+            for a in self.accounts:
+                if a["id"] != aid:
+                    continue
+                for k in COOLDOWN_FIELDS:
+                    a.pop(k, None)
+                if note:
+                    a["note"] = note[:300]
+                _write(self.cfg.accounts_file, self.accounts)
+                return a
+        return None
 
     def delete_account(self, aid: str) -> bool:
         with _LOCK:
@@ -160,7 +258,10 @@ class Store:
         """选择可用账号：优先复用当前已预热的健康账号（减少切号重连耗时），每满 15 次或遇错自动轮转。
         exclude_ids: 需要排除的账号 ID 集合（例如正在被其他并发线程占用的账号）。"""
         with _LOCK:
-            live = [a for a in self.accounts if a.get("enabled", True) and a.get("cookies")]
+            self._clear_expired_cooldowns_locked()
+            # 冷却中的账号（周额度/视频额度耗尽）不参与选号，到期自动恢复。
+            live = [a for a in self.accounts if a.get("enabled", True) and a.get("cookies")
+                    and not cooldown_state(a)["active"]]
             if not live:
                 return None
             blocked = set(exclude_ids or [])
@@ -272,9 +373,11 @@ class Store:
         expired = sum(1 for a in self.accounts
                       if a.get("enabled", True)
                       and a.get("expires_at") and a["expires_at"] <= now)
+        cooling = sum(1 for a in self.accounts
+                      if a.get("enabled", True) and cooldown_state(a, now)["active"])
         return {"total": total, "enabled": enabled, "disabled": total - enabled,
                 "healthy": healthy, "error": bad,
-                "expiring": expiring, "expired": expired}
+                "expiring": expiring, "expired": expired, "cooling": cooling}
 
     # ---------- 任务 ----------
     def create_task(self, kind: str, prompt: str) -> dict:

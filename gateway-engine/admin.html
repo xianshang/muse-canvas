@@ -326,6 +326,7 @@
       <div class="stat g"><div class="k">可用</div><div class="v" id="sOk">0</div></div>
       <div class="stat r"><div class="k">异常</div><div class="v" id="sBad">0</div></div>
       <div class="stat y"><div class="k">已禁用</div><div class="v" id="sDis">0</div></div>
+      <div class="stat y"><div class="k">额度冷却</div><div class="v" id="sCool">0</div></div>
       <div class="stat"><div class="k">媒体文件</div><div class="v" id="sMedia">0</div></div>
     </div>
 
@@ -684,6 +685,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           <tr><td class="mono">DELETE</td><td class="mono">/admin/accounts/{id}</td><td>删除账号</td></tr>
           <tr><td class="mono">POST</td><td class="mono">/admin/accounts/{id}/test</td><td>真实校验会话有效性（顺带刷新额度）</td></tr>
           <tr><td class="mono">POST</td><td class="mono">/admin/accounts/{id}/quota</td><td>实时读取该账号剩余额度</td></tr>
+          <tr><td class="mono">POST</td><td class="mono">/admin/accounts/{id}/cooldown/release</td><td>解除该账号的额度冷却（DELETE /admin/accounts/{id}/cooldown 同效）</td></tr>
           <tr><td class="mono">POST</td><td class="mono">/admin/accounts/{id}/cookies</td><td>更新该账号 cookie</td></tr>
           <tr><td class="mono">GET</td><td class="mono">/admin/tasks</td><td>任务记录</td></tr>
           <tr><td class="mono">GET</td><td class="mono">/admin/media</td><td>媒体库列表</td></tr>
@@ -799,6 +801,21 @@ function setLang(v){
 }
 /* 整句：中文 → 英文 */
 const I18N_EN = {
+  "额度冷却": "Quota cooldown",
+  "冷却中": "Cooling down",
+  "解除冷却": "Release cooldown",
+  "解除中…": "Releasing…",
+  "即将解除": "ending soon",
+  "周额度耗尽": "Weekly quota exhausted",
+  "额度耗尽": "Quota exhausted",
+  "生成时上游提示": "Upstream error during generation",
+  "额度快照": "Quota snapshot",
+  "账号测试": "Account test",
+  "额度查询": "Quota query",
+  "保活检测": "Keep-alive check",
+  "已解除额度冷却，该账号重新参与选号": "Quota cooldown released; the account can be picked again",
+  "冷却期间该账号不参与选号（指定该账号会直接报错）；可在「操作」里手动解除": "While cooling down, the account is skipped when picking one (explicitly requesting it fails); release it manually from Actions",
+  "解除该账号的额度冷却（DELETE /admin/accounts/{id}/cooldown 同效）": "Release the quota cooldown of this account (same as DELETE /admin/accounts/{id}/cooldown)",
   "代理配置已保存，账号浏览器状态待测试": "Proxy saved; account browser status still needs testing",
   "代理地址或完整链接": "Proxy address or full URL",
   "可直接粘贴包含用户名和密码的 HTTP、SOCKS5 或 SOCKS5h 链接，立即测试，无需先保存。": "Paste an HTTP, SOCKS5 or SOCKS5h URL including credentials and test it immediately, without saving.",
@@ -1236,6 +1253,18 @@ const I18N_EN_HTML = {
 };
 /* 含变量的文案：[正则源码, 替换串]，按顺序匹配整段文本 */
 const I18N_EN_PATTERNS = ([
+  ["⏳ 冷却中 · 即将解除", "⏳ Cooling · ending soon"],
+  ["⏳ 冷却中 · 剩 (.*)", "⏳ Cooling · $1 left"],
+  ["(\\d+) 天 (\\d+) 小时", "$1 d $2 h"],
+  ["(\\d+) 小时 (\\d+) 分", "$1 h $2 min"],
+  ["(\\d+) 分钟", "$1 min"],
+  ["原因：(.*)", "Reason: $1"],
+  ["解除时间：(.*)", "Release time: $1"],
+  ["额度面板重置日：(.*)", "Quota panel reset date: $1"],
+  ["来源：(.*)", "Source: $1"],
+  ["解除冷却失败：(.*)", "Failed to release cooldown: $1"],
+  ["指定账号 (.*) 处于额度冷却中（至 (.*)），请先在管理台解除冷却或改用其他账号", "Account $1 is cooling down (until $2); release the cooldown in the admin page or use another account"],
+  ["所有账号均处于额度冷却中，最早 (.*) 解除；可在管理台手动解除冷却", "All accounts are cooling down; the earliest release is $1. You can release one manually in the admin page"],
   ["账号代理请求失败 \\((.*?)\\)；请检查代理连接或认证，未回退直连", "Account proxy request failed ($1); check the proxy connection or credentials. Direct fallback was not used"],
   ["经账号代理唤醒或确认 VM 失败 \\((.*?)\\)；未回退直连", "VM wake or verification through the account proxy failed ($1); direct fallback was not used"],
   ["代理异常: (.*)", "Proxy error: $1"],
@@ -1643,6 +1672,43 @@ function quotaBadge(a){
   const sub = (q.extra_left ? `<div class="mono" style="font-size:11px;color:var(--muted);margin-top:2px">+${esc(q.extra_left)}</div>` : '') + age;
   return `<span class="badge ${cls}" title="${esc(title)}">${esc(main)}</span>${sub}`;
 }
+/* ================= 额度冷却显示 ================= */
+function fmtUtc(ts){
+  const d = new Date(ts * 1000);
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth()+1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())} UTC`;
+}
+function cooldownLeft(sec){
+  if (sec <= 0) return '即将解除';
+  const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+  if (d > 0) return `${d} 天 ${h} 小时`;
+  if (h > 0) return `${h} 小时 ${m} 分`;
+  return `${Math.max(1, m)} 分钟`;
+}
+function cooldownBadge(a){
+  const cd = a.cooldown;
+  if (!cd || !cd.active) return '';
+  const reason = cd.reason === 'weekly_quota_exhausted' ? '周额度耗尽' : (cd.reason || '额度耗尽');
+  const src = {upstream_error: '生成时上游提示', quota_snapshot: '额度快照', test: '账号测试',
+               quota_query: '额度查询', keepalive: '保活检测'}[cd.source] || cd.source || '';
+  let title = `原因：${reason}\n解除时间：${fmtUtc(cd.until)}`;
+  if (cd.reset_hint) title += `\n额度面板重置日：${cd.reset_hint}`;
+  if (src) title += `\n来源：${src}`;
+  title += '\n冷却期间该账号不参与选号（指定该账号会直接报错）；可在「操作」里手动解除';
+  const label = cd.remaining_sec > 0 ? `⏳ 冷却中 · 剩 ${cooldownLeft(cd.remaining_sec)}` : '⏳ 冷却中 · 即将解除';
+  return `<div style="margin-top:4px"><span class="badge bad" title="${esc(title)}">${esc(label)}</span></div>`;
+}
+async function releaseCooldown(aid, btn){
+  if (btn){ btn.disabled = true; btn.textContent = '解除中…'; }
+  try{
+    await api(`/admin/accounts/${aid}/cooldown/release`, {method:'POST'});
+    toast('已解除额度冷却，该账号重新参与选号', 'ok');
+    loadPool();
+  }catch(e){
+    toast('解除冷却失败：' + e.message, 'bad');
+    if (btn){ btn.disabled = false; btn.textContent = '解除冷却'; }
+  }
+}
 
 async function queryQuota(aid, btn){
   if (btn){ btn.disabled = true; btn.textContent = '查询中…'; }
@@ -1701,6 +1767,7 @@ async function loadPool(){
     $('sOk').textContent    = st.healthy ?? 0;
     $('sBad').textContent   = st.error ?? 0;
     $('sDis').textContent   = st.disabled ?? 0;
+    $('sCool').textContent  = st.cooling ?? accounts.filter(a => a.cooldown && a.cooldown.active).length;
     $('poolCount').textContent = accounts.length;
     $('pAcc').className = 'pill ' + (accounts.length ? 'on' : 'off');
     $('pAcc').innerHTML = `<span class="led"></span>账号 <b>${accounts.length}</b>`;
@@ -1739,7 +1806,7 @@ async function loadPool(){
       return `<tr>
         <td><b>${esc(a.label)}</b><div class="mono ellip proxy-summary" title="${esc(a.proxy?.server || '默认网络')}">${esc(a.proxy?.server || '默认网络')}</div>${proxyStatus(a)}</td>
         <td class="mono">${esc(a.id)}</td>
-        <td>${badge}${miss}</td>
+        <td>${badge}${miss}${cooldownBadge(a)}</td>
         <td>${expiryBadge(a)}</td>
         <td>${quotaBadge(a)}</td>
         <td>${a.enabled ? '<span class="badge ok">开</span>' : '<span class="badge mute">关</span>'}</td>
@@ -1750,6 +1817,7 @@ async function loadPool(){
           <button class="ghost mini" onclick="testAcc('${a.id}')">测试</button>
           <button class="ghost mini" onclick="keepaliveOne('${a.id}')" title="静默刷新会话令牌与有效期">保活</button>
           <button class="ghost mini" onclick="queryQuota('${a.id}', this)">额度</button>
+          ${a.cooldown && a.cooldown.active ? `<button class="ghost mini" onclick="releaseCooldown('${a.id}', this)">解除冷却</button>` : ''}
           <button class="ghost mini" onclick="openProxy('${a.id}')">代理</button>
           <button class="ghost mini" onclick="toggleAcc('${a.id}', ${!a.enabled})">${a.enabled ? '禁用' : '启用'}</button>
           <button class="ghost mini" onclick="renameAcc('${a.id}','${esc(a.label)}')">改名</button>

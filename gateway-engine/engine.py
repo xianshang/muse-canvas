@@ -226,8 +226,25 @@ class MuseModelRefusalError(MuseGenerationError):
     """Muse completed the turn with text instead of the requested media."""
 
 
+class MuseQuotaExceededError(MuseGenerationError):
+    """上游明确提示账号额度耗尽（周额度 / 视频额度 / 积分）。网关据此让账号进入冷却。"""
+
+
 class RefImageSafetyError(MuseGenerationError):
     """A reference image source is forbidden by the configured input policy."""
+
+
+# 上游额度耗尽文案（页面尾部 / 短回复）。命中即抛 MuseQuotaExceededError，
+# 由网关切到其他账号重试并把该账号标记为额度冷却。
+QUOTA_EXHAUSTED_RE = re.compile(
+    r"额度不足|积分不足|out of credits|达到上限|token limit", re.I)
+
+
+def _is_quota_exhausted_text(text: str, limit: int = 80) -> bool:
+    """对话流里的额度耗尽判定：只有很短的整段回复命中文案才算，
+    避免把正常解释「token limit」之类内容的长回答误判成额度耗尽。"""
+    t = (text or "").strip()
+    return 0 < len(t) <= limit and bool(QUOTA_EXHAUSTED_RE.search(t))
 
 
 class _RefImageHTTPHandler(urllib.request.HTTPHandler, urllib.request.HTTPSHandler):
@@ -1012,6 +1029,12 @@ class MuseEngine:
         "  var s = m.currentSrc || m.src || '';"
         "  if(s && !s.includes('avatar') && !s.includes('emoji')) addEl(m.parentElement || m, 'agent-media');"
         "});"
+        "document.querySelectorAll('[role=dialog] video, dialog video').forEach(function(v){"
+        "  var s = v.currentSrc || v.src || '';"
+        "  if(s && !seen.has(s)){ seen.add(s);"
+        "    list.push({tid:'dialog-video', hasVideo:true, src:s, vSrc:s, iSrc:'',"
+        "      w:v.videoWidth||0, h:v.videoHeight||0}); }"
+        "});"
         "return JSON.stringify(list);"
         "})()"
     )
@@ -1184,6 +1207,7 @@ class MuseEngine:
         last_activity = t_start
         progress_sent = 0
         resent = False
+        last_reveal = 0.0
         while time.time() < deadline:
             if stop_event is not None and stop_event.is_set():
                 raise MuseGenerationError("客户端已断开连接，终止生成任务")
@@ -1213,6 +1237,18 @@ class MuseEngine:
                     matching_atts.append(a)
 
             att = matching_atts[-1] if matching_atts else None
+            # HOTFIX(local, 未提交): 无头环境下视频附件不会自动挂载 <video>
+            # (data-hatch-video-ready=false)，点开附件后弹窗里才有可取回的 blob 视频源。
+            # 等 12 秒仍没有视频源时点开一次，之后每 15 秒最多再点一次。
+            if expect == "video" and not att and time.time() - t_start > 12 \
+                    and time.time() - last_reveal > 15:
+                last_reveal = time.time()
+                try:
+                    self.page.js(
+                        "(function(){var e=document.querySelector('[data-hatch-video-wrapper]');"
+                        "if(e){e.scrollIntoView({block:'center'});e.click();return 1}return 0})()")
+                except Exception:  # noqa: BLE001
+                    pass
             if att:
                 src = att.get("src") or ""
                 v_src = att.get("vSrc") or ""
@@ -1287,8 +1323,8 @@ class MuseEngine:
                 elif unsent and elapsed > 60.0:
                     raise MuseGenerationError("提示词没有发出去（%s 仍在输入框里），终止等待并换号重试" % unsent)
 
-            if re.search(r"额度不足|积分不足|out of credits|达到上限|token limit", tail, re.I):
-                raise MuseGenerationError("账号额度不足")
+            if QUOTA_EXHAUSTED_RE.search(tail):
+                raise MuseQuotaExceededError("账号额度不足")
             # A Stop button is also shown for messages never acknowledged by the gateway.
             if elapsed > 30.0 and cur_cnt == base_agent_cnt and re.search(
                     r"Still sending|Delivery not confirmed|正在发送|未确认送达", tail, re.I):
@@ -1517,6 +1553,8 @@ class MuseEngine:
                 continue
 
             delta = cur[len(sent):] if cur.startswith(sent) else cur
+            if _is_quota_exhausted_text(cur):
+                raise MuseQuotaExceededError("账号额度不足")
             if delta:
                 sent = cur
                 yield delta
@@ -1538,6 +1576,8 @@ class MuseEngine:
 
             if cur != last:
                 delta = cur[len(sent):] if cur.startswith(sent) else cur
+                if _is_quota_exhausted_text(cur):
+                    raise MuseQuotaExceededError("账号额度不足")
                 if delta:
                     sent = cur
                     yield delta
