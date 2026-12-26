@@ -4,8 +4,8 @@
 
 > **声明**
 > - 本项目是**非官方**的第三方工具，与 Meta / Muse 官方无关。
-> - 设计为**单账号自用**：只使用你自己的账号会话，凭据只保存在你本地。
-> - **不含账号池轮询/额度绕过**：渠道调度只做能力匹配、同集亲和、负载均衡、故障改派与用量记账；额度耗尽时停派并告警，不自动换号继续。
+> - **本地自部署、多账号账号池**：只在你自己的机器上运行；账号凭据（浏览器 Cookie、邮箱、密码、2FA、验证码）只保存在本地，不进仓库。支持浏览器 Cookie 导入、邮箱验证码批量登录、邮箱+密码+2FA 批量登录，并附带内置临时邮箱工具（`gateway-engine/tools/mailtm_otp.py`）用于接收 6 位登录验证码。
+> - **支持账号池轮询**：渠道可开启 `account_rotation`（`capabilities.account_rotation`），由上游 muse2api 多账号网关（本仓库内嵌的 `gateway-engine/`）在账号池内轮询，并在单账号异常或额度不足时自动切到健康账号重试；未开启该能力的单账号渠道仍在额度耗尽时停派 + 告警 + 任务进 `waiting_quota` 留队列。
 > - **真实生成尚未验收**：目前全部模块以 mock/合成素材验证通过；真实账号单镜生成（质量、耗时、额度、声音漂移）待使用者本人在本地授权后验收。
 
 ![三栏单页创作工作台](docs/images/studio-home.png)
@@ -40,9 +40,9 @@ python3 p2/import_awesome_muse.py --dry-run           # 仅预览变更
 
 ![提示词库与分镜参考映射示例](docs/images/studio-prompt-library.png)
 
-## 只读账号池、首尾帧适配与固定参考重抽
+## 账号池面板、批量登录、首尾帧适配与固定参考重抽
 
-- **只读 Muse2API 账号池面板（`/channels` →「账号池（只读）」）**：后端新增只读代理路由 `GET /api/ext/channels/:id/account-pool`（`unified_bridge.py` + `channels/account_pool.py`），按渠道 `base_url` 去掉尾部 `/v1` 得到管理根地址，只读取 `api_key_env` 环境变量名对应的密钥并以 `Authorization: Bearer` 调用上游 `GET /admin/accounts` 与 `GET /admin/tasks`；密钥不落盘、不回显、不写日志。响应强制剥离 `cookies` / `cookie_header` / `proxy` 凭据 / 密码 / Token 等敏感字段，仅展示账号 `id`、名称、启用/健康状态、周额度快照、视频冷却截止时间与原因、最近使用时间及最近任务账号归属；上游不可达、超时、鉴权失败或未配置环境变量均返回明确状态。页面不提供任何启停、切号或轮换操作。
+- **Muse2API 账号池面板（`/channels` →「账号池」）**：后端新增只读代理路由 `GET /api/ext/channels/:id/account-pool`（`unified_bridge.py` + `channels/account_pool.py`），按渠道 `base_url` 去掉尾部 `/v1` 得到管理根地址，只读取 `api_key_env` 环境变量名对应的密钥并以 `Authorization: Bearer` 调用上游 `GET /admin/accounts` 与 `GET /admin/tasks`；密钥不落盘、不回显、不写日志。响应强制剥离 `cookies` / `cookie_header` / `proxy` 凭据 / 密码 / Token 等敏感字段，仅展示账号 `id`、名称、启用/健康状态、周额度快照、视频冷却截止时间与原因、最近使用时间及最近任务账号归属；上游不可达、超时、鉴权失败或未配置环境变量均返回明确状态。页面本身不提供启停、切号或轮换开关（轮换由上游 muse2api 网关按账号池执行）；写入动作只有显式弹窗「批量导入账号」与「邮箱验证码批量登录」。
 - **muse2api 首尾帧适配**：`OpenAICompatibleProvider` 探测到上游为 muse2api（或显式选择 `compat_endpoint` 驱动模式）时，把 OpenAI 风格 `first_frame` 映射为 `image`；存在 `last_frame` 时将其追加为 `images` 最后一张参考图，并在提示词中明确说明「最后一张参考图是目标结束画面（尾帧）」，同时按需发送 `video_mode`（`standard` / `extend` / `edit`）与 `videos` 续接链；对原生支持 `last_frame` 的上游保持 `first_frame` / `last_frame` 原样透传。渠道能力语义区分 `last_frame_mode: native`（原生透传）与 `image_append`（muse2api 尾帧参考图适配），降级说明如实反映非原生尾帧约束。
 - **固定参考重抽**：分镜单镜重绘/重抽（`POST /api/studio/projects/:projectId/shots/:shotId/regenerate` 与流水线卡片按钮）始终锁定 `characterAssetIds`、`sceneAssetId` 与视频首帧 `firstFrameAssetId`（缺省回退 `imageAssetId`），支持可选 `lastFrameAssetId` 与 `videoMode`；保持原提示词、画幅比例、`durationSec` 与参考图顺序不变，并在响应中返回 `lockedReferences`。界面文案为「固定角色/场景/首帧参考重抽」，不承诺 seed 确定性。
 
@@ -75,7 +75,7 @@ python3 p2/import_awesome_muse.py --dry-run           # 仅预览变更
 - **SSRF 校验**：`validate_proxy_target` 拒绝非法 host / port，并拦截回环、私网、链路本地与云元数据地址（如 `169.254.169.254`）以及任意内网段扫描；仅当显式勾选「允许本地回环入口」时放行 `127.0.0.1` / `localhost` 并在线路上标注「本地入口」。
 - **真实连通性测试**：服务端实际经该代理（HTTP `CONNECT` 或 SOCKS5 握手）请求公网 IP 查询接口（默认 `https://ipinfo.io/json`，可用环境变量 `MUSE_PROXY_IP_ECHO_URL` 覆盖为自建/内网回显地址），超时可控，返回真实出口 IP、国家 / 地区 / 城市与耗时并落库健康状态；支持单条测试与并发批量测试（`POST /api/ext/channels/:cid/proxy-pool/test`，`proxyIds` 可选）。
 - **按号固定绑定（不轮换）**：复用只读账号池读取 muse2api 账号 `id` / 标签（不暴露 Cookie）；绑定调用 `POST /api/ext/channels/:cid/proxy-pool/bind`，由后端用渠道的 `api_key_env` 环境变量名取密钥并 `PATCH /admin/accounts/{aid}` 提交 `{"proxy": {"server": "http://host:port", "username": "...", "password": "..."}}`，解绑提交 `{"proxy": null}`；密钥只在请求时从环境变量读取，不落库不回显。一条线路固定绑一个账号，同一线路再次绑定其它账号会提示并需先解绑，不做按请求轮换；已绑定线路在账号池卡片中显示线路名、出口 IP、国家地区、延迟与健康状态。
-- **批量导入账号（唯一写入动作）**：`/channels` →「账号池（只读）」页签页头新增「批量导入账号」按钮。弹窗粘贴多行文本，格式与 muse2api `POST /admin/accounts` 的 `batch` 一致（每行 `标签 | cookie串`，标签可省略，`#` 开头为注释），可选从代理池选一条线路（或现场粘贴一条新线路，按代理池规则校验并先入库，测试连通后才可用于导入）。后端 `POST /api/ext/channels/:cid/account-import` 只做透传：用 `api_key_env` 鉴权调用上游，请求体仅含 `batch` 与可选 `proxy` 对象；Cookie 文本不写入 SQLite、不写日志、不回显，响应只返回 `added` 数量、标签列表、`account_ids`、`essential_missing`、`warning` 等非敏感摘要（上游错误信息中的 Cookie 片段也会被替换为 `[redacted]`），导入成功后自动刷新账号列表。账号池页签其余部分仍保持只读，只有这个导入动作会写入 muse2api。
+- **批量导入账号（浏览器 Cookie 导入）**：`/channels` →「账号池（只读）」页签页头新增「批量导入账号」按钮。弹窗粘贴多行文本，格式与 muse2api `POST /admin/accounts` 的 `batch` 一致（每行 `标签 | cookie串`，标签可省略，`#` 开头为注释），可选从代理池选一条线路（或现场粘贴一条新线路，按代理池规则校验并先入库，测试连通后才可用于导入）。后端 `POST /api/ext/channels/:cid/account-import` 只做透传：用 `api_key_env` 鉴权调用上游，请求体仅含 `batch` 与可选 `proxy` 对象；Cookie 文本不写入 SQLite、不写日志、不回显，响应只返回 `added` 数量、标签列表、`account_ids`、`essential_missing`、`warning` 等非敏感摘要（上游错误信息中的 Cookie 片段也会被替换为 `[redacted]`），导入成功后自动刷新账号列表。账号池页签其余部分保持只读，写入 muse2api 的动作只有「批量导入账号」与「邮箱验证码批量登录」两个显式弹窗。
 - **验证方式**：`channels/test_proxy_pool.py`（24 项：多格式解析、密码加密与不回显、SSRF 校验、真实经本地 HTTP CONNECT 代理测试、并发批量测试、健康状态落库、绑定 / 解绑 PATCH 调用与错误处理、同线路重复绑定提示）与 `channels/test_account_import.py`（22 项：透传请求构造与鉴权、响应摘要、Cookie 不回显 / 不落库 / 不进日志、上游错误脱敏、状态码映射、参数校验、代理线路解析与 `proxyId` 绑定、mock 渠道端到端）全部通过；界面用内置 mock 渠道（`channels/mock_channel.py` 支持 `PATCH /admin/accounts/{aid}` 与 `POST /admin/accounts`）与本地演示 HTTP 代理实测，均为合成数据，未使用真实 Muse 账号 Cookie。
 
 ## 界面效果图
@@ -98,15 +98,15 @@ python3 p2/import_awesome_muse.py --dry-run           # 仅预览变更
 
 ### 3. 渠道调度中心（`/channels`）
 
-由 `channels/` 实时驱动：展示单/多参考图与尾帧能力矩阵、同集亲和映射、实时故障改派演练与分渠道记账流水（严守单账号显式配置与额度耗尽停派告警边界）：
+由 `channels/` 实时驱动：展示单/多参考图与尾帧能力矩阵、同集亲和映射、实时故障改派演练与分渠道记账流水（单账号渠道额度耗尽停派告警留队列；启用 `account_rotation` 的网关渠道由上游账号池轮询切号）：
 
 ![渠道调度中心](docs/images/studio-channels.png)
 
-### 3.1 只读账号池面板与尾帧语义适配（`/channels`、`/providers`）
+### 3.1 账号池面板与尾帧语义适配（`/channels`、`/providers`）
 
-「账号池（只读）」标签页展示上游账号的可用 / 忙碌 / 冷却中 / 异常状态、周额度快照、视频冷却截止时间与原因、最近使用时间及最近任务账号归属（响应已剥离全部凭据）；登记渠道与 Provider Center 可显式区分原生尾帧透传与 muse2api 尾帧参考图适配：
+「账号池」标签页展示上游账号的可用 / 忙碌 / 冷却中 / 异常状态、周额度快照、视频冷却截止时间与原因、最近使用时间及最近任务账号归属（响应已剥离全部凭据）；登记渠道与 Provider Center 可显式区分原生尾帧透传与 muse2api 尾帧参考图适配：
 
-![只读账号池面板](docs/images/studio-account-pool.png)
+![账号池面板](docs/images/studio-account-pool.png)
 
 ![渠道尾帧语义选项](docs/images/studio-tail-frame-options.png)
 
@@ -143,6 +143,10 @@ python3 p2/import_awesome_muse.py --dry-run           # 仅预览变更
 ![账号池卡片展示绑定线路](docs/images/account-pool-bound-proxy.png)
 
 ![批量导入账号弹窗与导入摘要](docs/images/account-import-modal.png)
+### 3.5 批量登录与账号池轮换（本地部署）
+- **邮箱验证码 / 邮箱+密码+2FA 批量登录**：`/channels` →「账号池」页签页头的「邮箱验证码批量登录」弹窗提供两种模式：`email_code`（每行一个邮箱，`#` 开头为注释，每批最多 50 个）与 `password_totp`（每行 `邮箱----密码----2FA链接`，2FA 链接以 `https://2fa.live/tok/` 开头）。前端调用后端 `POST /api/ext/channels/:id/credential-imports`（`{"mode": ..., "raw": ...}`）创建内存任务，`GET /api/ext/channels/:id/credential-imports/:jobId` 轮询进度，`POST /api/ext/channels/:id/credential-imports/:jobId/code` 提交 `{"index": ..., "code": ...}`（4–8 位数字；`email_code` 模式下每个账号等待人工输入 6 位验证码，超时 300 秒）。后端按渠道 `api_key_env` 取 Bearer 密钥透传给上游 muse2api 的 `/admin/credential-imports`；邮箱、密码、2FA 链接、验证码与 Cookie 只在网关内存中处理，不落库、不写日志、不回显。登录成功后 Cookie 自动写入网关账号池参与轮询（实现见 `gateway-engine/credential_import.py`、`channels/account_pool.py` 与 `unified_bridge.py`）。
+- **内置临时邮箱收码**：`python3 gateway-engine/tools/mailtm_otp.py` 通过 mail.tm 申请临时邮箱地址并轮询打印收到的 6 位验证码，可配合 `email_code` 模式使用。
+- **账号池轮换**：内嵌网关 `gateway-engine/`（muse2api 1.6.9，`start.bat` 默认在 `127.0.0.1:18610` 启动）自带多账号池，生成请求经 `gateway-engine/app.py` 的 `AccountPoolManager` 按 `gateway-engine/store.py` 的 `pick_account` 轮转；单账号遇到异常或「账号额度不足」时自动切换到备用账号重试一次。渠道侧用能力字段 `capabilities.account_rotation: true` 声明该渠道接入的是多账号网关：渠道调度层据此把网关返回的 `quota_exhausted` 视为全池耗尽才停派告警，未开启该能力的单账号渠道仍在额度耗尽时停派 + 告警 + 任务进 `waiting_quota` 留队列。该字段随渠道登记写入（`POST /api/ext/channels/register` 的 `capabilities`，或 `python3 channels/channel_scheduler.py add <id> --base-url ... --capabilities '{"account_rotation": true}'`）；`/channels` 登记表单目前不会自动带上该字段，已登记渠道可用同一接口按 `id` 重新提交完整 `capabilities` 覆盖。`gateway/channels.example.json` 目前只含 A/B 两个单账号示例渠道，未预置 `account_rotation` 字段，接入多账号网关时按上述方式在 `capabilities` 中添加。
 
 ### 4. 短剧工具箱与 PIL 封面生成（`/toolbox`）
 
@@ -184,7 +188,7 @@ python3 p2/import_awesome_muse.py --dry-run           # 仅预览变更
                  Agent 编排 / 四道确认门 / 任务队列 / 渠道调度
                  FFmpeg 合片 / 音源频道 / MCP 14 工具连接器 / 原生 P5 调度台
                      ↓ OpenAI 兼容 /v1 + 扩展字段
-接口层            muse2api 或任意 OpenAI 兼容单账号端点（可替换 Provider，不在本仓库内）
+接口层            muse2api 多账号网关（本仓库内嵌 gateway-engine/）或任意 OpenAI 兼容端点（可替换 Provider）
 ```
 
 关键原则：接口层可替换；所有生成任务带幂等键与溯源（提示词、参考资产、模型、参数、任务 ID），超时只查原任务、绝不自动重提重复扣额度；不支持的能力显式降级声明（`x_warnings`），不静默出错。
@@ -281,7 +285,7 @@ python3 prompt_library.py search 关键词
 
 四步，全在你自己的机器上，凭据不经任何聊天/第三方：
 
-1. **跑 muse2api**：自行克隆并启动一个 muse2api 分支（如 yonglanws 纯协议版），在已登录 muse.ai 的浏览器里按其说明导入**你自己的一个账号**。
+1. **跑 muse2api**：使用本仓库内嵌的多账号网关 `gateway-engine/`（`start.bat` 会在 `127.0.0.1:18610` 启动，也可自行克隆其它 muse2api 分支），在已登录 muse.ai 的浏览器里按其说明导入**你自己的账号**（可用账号池页签的「批量导入账号」或「邮箱验证码批量登录」导入多个）。
 2. **起适配层**：`p1/adapter.py`，用环境变量指向 muse2api：`UPSTREAM_BASE_URL`、`UPSTREAM_API_KEY`、`UPSTREAM_ADMIN_KEY`（可选）。代码中出现的 `test-key` 只是本地 mock 占位，真实使用请通过环境变量设置你自己的 Key。
 3. **注册渠道**：在 `/channels` 页面或 `channels/` 命令行登记该渠道，Key 只存环境变量名（`api_key_env`），不落库明文。
 4. **先单镜验收**：跑一条提示词确认出片质量/耗时/额度，再放整集队列。超时不要重复提交，记任务 ID 查原任务。
