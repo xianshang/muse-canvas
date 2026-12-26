@@ -22,6 +22,8 @@
 """
 from __future__ import annotations
 
+import calendar
+import http.cookiejar
 import json
 import logging
 import os
@@ -186,8 +188,95 @@ def _fetch_mailtm(email: str, timeout: float, interval: float) -> str | None:
     return None
 
 
+def _mail_api() -> str:
+    return _env("MUSE2API_INBOX_MAIL_API", "https://mail.412559.xyz").rstrip("/")
+
+
+def _mail_session(api: str, email: str, password: str):
+    """登录「取件站」邮箱并返回带会话 Cookie 的 opener（浏览器头为 Cloudflare 必需）。"""
+    cj = http.cookiejar.CookieJar()
+    proxy = _env("MUSE2API_INBOX_PROXY", _env("MUSE2API_BROWSER_PROXY", ""))
+    handlers = [urllib.request.HTTPCookieProcessor(cj)]
+    if proxy and (urllib.parse.urlparse(api).hostname or "") not in ("127.0.0.1", "localhost", "::1"):
+        handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+    opener = urllib.request.build_opener(*handlers)
+    body = json.dumps({"email": email, "password": password}).encode()
+    req = urllib.request.Request(api + "/api/login", data=body, method="POST", headers={
+        "Content-Type": "application/json", "Accept": "application/json",
+        "Origin": api, "Referer": api + "/",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                      "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors",
+    })
+    with opener.open(req, timeout=20) as resp:
+        raw = resp.read().decode("utf-8", "replace")
+        d = json.loads(raw) if raw.strip() else {}
+    if not d.get("email"):
+        raise RuntimeError("MAIL_LOGIN_EMPTY")
+    return opener
+
+
+def _mail_messages(api: str, opener) -> list[dict]:
+    req = urllib.request.Request(api + "/api/messages?_t=%d" % int(time.time() * 1000), headers={
+        "Accept": "application/json",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                      "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors",
+    })
+    with opener.open(req, timeout=20) as resp:
+        d = json.loads(resp.read().decode("utf-8", "replace") or "{}")
+    return d.get("messages") or [] if isinstance(d, dict) else []
+
+
+def _fetch_mailbox(email: str, password: str, timeout: float,
+                   interval: float, not_before: float | None) -> str | None:
+    """取件站模式：邮箱+密码登录 → 轮询 /api/messages → 只认发起登录后的新邮件。"""
+    api = _mail_api()
+    log.info("自动取码: 登录取件站邮箱（%s）", "会话已建立")
+    try:
+        opener = _mail_session(api, email, password)
+    except Exception as exc:  # noqa: BLE001
+        log.info("自动取码: 取件站登录失败（%s）", type(exc).__name__)
+        return None
+    # 时间窗：登录按钮点击前后 30 秒内的邮件才算本次验证码，历史邮件一律忽略
+    floor = (not_before if not_before is not None else time.time()) - 30.0
+    deadline = time.time() + timeout
+    seen: set[str] = set()
+    while time.time() < deadline:
+        try:
+            msgs = _mail_messages(api, opener)
+            fresh = []
+            for m in msgs:
+                mid = str(m.get("id") or "")
+                if mid and mid in seen:
+                    continue
+                at = m.get("received_at") or ""
+                try:
+                    ts = float(calendar.timegm(time.strptime(at[:19], "%Y-%m-%dT%H:%M:%S")))
+                except (ValueError, TypeError):
+                    ts = 0.0
+                if ts and ts < floor:
+                    continue
+                fresh.append((ts, mid, m))
+            for _, mid, m in sorted(fresh, key=lambda x: -x[0]):
+                if mid:
+                    seen.add(mid)
+                text = "%s %s" % (m.get("subject") or "", m.get("text") or "")
+                codes = _codes_in(text)
+                if codes:
+                    log.info("自动取码: 已取到新验证码（取件站）")
+                    return codes[0]
+        except (OSError, ValueError, TypeError, urllib.error.URLError) as exc:
+            log.info("自动取码: 取件站拉取失败（%s），重试", type(exc).__name__)
+        time.sleep(interval)
+    log.info("自动取码: 取件站超时未收到新验证码")
+    return None
+
+
 def fetch_code(email: str, inbox_url: str | None = None,
-               timeout: float | None = None, interval: float | None = None) -> str | None:
+               timeout: float | None = None, interval: float | None = None,
+               password: str | None = None,
+               not_before: float | None = None) -> str | None:
     """轮询收件地址并返回 4-8 位验证码；未配置或超时返回 None。"""
     mode = _env("MUSE2API_INBOX_MODE", "url").lower()
     if mode == "off":
@@ -198,6 +287,8 @@ def fetch_code(email: str, inbox_url: str | None = None,
     except ValueError:
         timeout, interval = 180.0, 3.0
     timeout, interval = max(5.0, min(timeout, 900.0)), max(1.0, min(interval, 30.0))
+    if password:
+        return _fetch_mailbox(email, password, timeout, interval, not_before)
     if mode == "mailtm":
         return _fetch_mailtm(email, timeout, interval)
     if not (inbox_url or template()):

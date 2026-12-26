@@ -1116,6 +1116,9 @@ export default function AccountPoolPanel({ channels }: { channels: PoolChannel[]
                                 <code> MUSE2API_LOGIN_*_SELECTOR</code> 校准。邮箱后可用 <code>----</code> 附收件链接
                                 （发号平台给的验证码收取地址，URL 支持 <code>{"{email}"}</code> 占位），网关会自动轮询取码并填入；
                                 也可在 <code>.env</code> 设 <code>MUSE2API_INBOX_URL_TEMPLATE</code> 作为全局模板。
+                                若用发号平台的「取件站点」收码，直接写 <code>邮箱----取件站密码</code>（如{" "}
+                                <code>user@412559.xyz----密码</code>），网关会登录取件站、只认本次登录后的新邮件并自动取码；
+                                站点地址可用 <code>MUSE2API_INBOX_MAIL_API</code> 配置。
                             </span>
                         </div>
 
@@ -1139,7 +1142,7 @@ export default function AccountPoolPanel({ channels }: { channels: PoolChannel[]
                         <div className="mt-3">
                             <label className="text-xs font-medium text-zinc-600">
                                 {credMode === "email_code"
-                                    ? "邮箱列表（每行一个邮箱，可用 ---- 附收件链接自动取码；# 注释，每批 ≤50）"
+                                    ? "邮箱列表（每行：邮箱 或 邮箱----取件站密码 或 邮箱----收件链接；# 注释，每批 ≤50）"
                                     : "账号列表（每行：邮箱----密码----2FA链接）"}
                             </label>
                             <textarea
@@ -1149,7 +1152,7 @@ export default function AccountPoolPanel({ channels }: { channels: PoolChannel[]
                                 spellCheck={false}
                                 placeholder={
                                     credMode === "email_code"
-                                        ? "# 每行一个邮箱；附收件链接可自动取码\nuser1@example.com\nuser2@example.com----https://xxx/inbox?email={email}"
+                                        ? "# 每行一个邮箱；附取件站密码或收件链接可自动取码\nuser1@example.com\nuser2@412559.xyz----取件站密码\nuser3@example.com----https://xxx/inbox?email={email}"
                                         : "user@example.com----密码----https://2fa.live/tok/..."
                                 }
                                 className="mt-1 w-full rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 font-mono text-xs text-zinc-800 outline-none focus:border-emerald-300 focus:bg-white"

@@ -58,17 +58,23 @@ def parse_rows(mode: str, raw: str) -> list[dict]:
             if len(parts) > 2:
                 raise ValueError(f"第 {i} 行格式应为：邮箱 或 邮箱----收件链接")
             email = parts[0]
-            inbox_url = parts[1] if len(parts) == 2 else ""
+            extra = parts[1] if len(parts) == 2 else ""
+            inbox_url, inbox_password = "", ""
+            if extra.startswith(("http://", "https://")):
+                inbox_url = extra
+            elif extra:
+                # 发号平台给的「取件站点」账密：邮箱----取件站密码
+                if len(extra) > 128:
+                    raise ValueError(f"第 {i} 行取件站密码过长")
+                inbox_password = extra
             if not EMAIL_RE.match(email) or len(email) > 254:
                 raise ValueError(f"第 {i} 行邮箱格式不正确")
-            if inbox_url and not re.match(r"^https?://\S+$", inbox_url):
-                raise ValueError(f"第 {i} 行收件链接须为 http(s) URL")
             key = email.lower()
             if key in seen:
                 raise ValueError(f"第 {i} 行邮箱重复")
             seen.add(key)
             out.append({"email": email, "password": "", "otp_url": "",
-                        "inbox_url": inbox_url})
+                        "inbox_url": inbox_url, "inbox_password": inbox_password})
         elif mode == "password_totp":
             parts = [p.strip() for p in re.split(r"-{3,}", line)]
             if len(parts) != 3:
@@ -200,7 +206,8 @@ class CredentialImportManager:
         job_id = "ci_" + uuid.uuid4().hex[:14]
         items = [
             {"index": i, "email": r["email"], "state": "pending", "error": "",
-             "account_id": "", "auto_inbox": bool(r.get("inbox_url") or inbox_poller.enabled())}
+             "account_id": "", "auto_inbox": bool(r.get("inbox_url") or r.get("inbox_password")
+                                                or inbox_poller.enabled())}
             for i, r in enumerate(rows)
         ]
         with self._lock:
@@ -299,7 +306,7 @@ class CredentialImportManager:
             except Exception as exc:  # noqa: BLE001
                 # 只记异常类型与简短分类，不记任何凭据内容
                 msg = str(exc)
-                if row.get("password") and row["password"] in msg:
+                if any(p and p in msg for p in (row.get("password"), row.get("inbox_password"))):
                     msg = "登录失败"
                 self._set_item(job_id, idx, state="failed", error=(msg or "登录失败")[:200])
             finally:
@@ -308,10 +315,13 @@ class CredentialImportManager:
         with self._lock:
             self._secrets.pop(job_id, None)   # 任务结束即清空内存凭据
 
-    def _auto_code(self, job_id: str, idx: int, email: str, inbox_url: str):
-        """后台从收件地址取码并复用人工提交通道；与人工提交谁先到谁生效。"""
+    def _auto_code(self, job_id: str, idx: int, email: str, inbox_url: str,
+                   inbox_password: str = ""):
+        """后台从收件地址/取件站取码并复用人工提交通道；与人工提交谁先到谁生效。"""
         try:
-            code = inbox_poller.fetch_code(email, inbox_url=inbox_url or None)
+            code = inbox_poller.fetch_code(email, inbox_url=inbox_url or None,
+                                           password=inbox_password or None,
+                                           not_before=time.time())
         except Exception as exc:  # noqa: BLE001
             log.info("自动取码异常: %s", type(exc).__name__)
             return
@@ -388,9 +398,10 @@ class CredentialImportManager:
 
             self._set_item(job_id, idx, state="awaiting_code")
             inbox_url = row.get("inbox_url") or ""
-            if inbox_url or inbox_poller.enabled():
+            inbox_password = row.get("inbox_password") or ""
+            if inbox_url or inbox_password or inbox_poller.enabled():
                 threading.Thread(target=self._auto_code,
-                                 args=(job_id, idx, row["email"], inbox_url),
+                                 args=(job_id, idx, row["email"], inbox_url, inbox_password),
                                  name="cred-auto-code", daemon=True).start()
             ev = self._code_events[key]
             ev.wait(timeout=CODE_TIMEOUT)

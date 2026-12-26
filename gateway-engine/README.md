@@ -590,12 +590,16 @@ Chromium 与服务必须能访问同一份素材文件；临时素材位于浏�
 
 ## MuseCanvas 本地扩展：邮箱收件链接自动取码
 
-在「邮箱验证码批量登录」基础上，可从发号平台给的收件地址自动读取验证码，无需人工在弹窗里逐项填码。
-两种配置方式可同时用，**逐行地址优先**：
+在「邮箱验证码批量登录」基础上，可从发号平台给的收件地址 / 取件站点自动读取验证码，无需人工在弹窗里逐项填码。
+三种配置方式可同时用，**逐行指定优先**：
 
 1. 逐行指定：邮箱后加 `----收件链接`，URL 支持 `{email}` / `{local}` / `{domain}` 占位。
    例：`user@example.com----https://xxx/inbox?email={email}`
-2. 全局模板：在 `.env`（不进仓库）设 `MUSE2API_INBOX_URL_TEMPLATE=https://xxx/inbox?email={email}`。
+2. 取件站点账号密码：邮箱后加 `----取件站密码`，例 `user@412559.xyz----密码`。
+   网关用该邮箱+密码登录取件站（`POST /api/login` → `GET /api/messages`），只认发起 Muse 登录前后
+   30 秒时间窗内的新邮件，历史验证码一律忽略；主题或正文里的 4–8 位码按 6 位优先提取。
+   站点地址由 `MUSE2API_INBOX_MAIL_API` 配置，默认 `https://mail.412559.xyz`。
+3. 全局模板：在 `.env`（不进仓库）设 `MUSE2API_INBOX_URL_TEMPLATE=https://xxx/inbox?email={email}`。
 
 可选 `.env` 配置：
 
@@ -607,6 +611,7 @@ Chromium 与服务必须能访问同一份素材文件；临时素材位于浏�
 | `MUSE2API_INBOX_HEADERS` | 附加请求头，JSON 字符串 |
 | `MUSE2API_INBOX_PROXY` | 收件地址走的网络出口，默认取 `MUSE2API_BROWSER_PROXY` |
 | `MUSE2API_INBOX_MAILTM_API` / `MUSE2API_INBOX_MAILTM_PASSWORD` | `mailtm` 模式的 API 根与邮箱密码 |
+| `MUSE2API_INBOX_MAIL_API` | 取件站点 API 根，默认 `https://mail.412559.xyz`（逐行密码模式使用） |
 
 收件地址返回 JSON 或 HTML/纯文本均可：递归收集所有字符串，按 4–8 位数字提取候选码，6 位优先，
 过滤年份等干扰。取到码后复用 `/admin/credential-imports/{jobId}/code` 通道提交，与人工提交谁先到谁生效；
