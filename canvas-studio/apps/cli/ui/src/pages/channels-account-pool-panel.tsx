@@ -1113,7 +1113,9 @@ export default function AccountPoolPanel({ channels }: { channels: PoolChannel[]
                                 登录页需能访问 <code>muse.ai</code>；邮箱、密码、验证码仅透传给上游内存任务，
                                 <b>不落库、不写日志、不回显</b>。登录成功后 Cookie 自动写入账号池参与轮询。
                                 若上游页面改版导致定位不到输入框，可在网关 <code>.env</code> 配置
-                                <code> MUSE2API_LOGIN_*_SELECTOR</code> 校准。
+                                <code> MUSE2API_LOGIN_*_SELECTOR</code> 校准。邮箱后可用 <code>----</code> 附收件链接
+                                （发号平台给的验证码收取地址，URL 支持 <code>{"{email}"}</code> 占位），网关会自动轮询取码并填入；
+                                也可在 <code>.env</code> 设 <code>MUSE2API_INBOX_URL_TEMPLATE</code> 作为全局模板。
                             </span>
                         </div>
 
@@ -1137,7 +1139,7 @@ export default function AccountPoolPanel({ channels }: { channels: PoolChannel[]
                         <div className="mt-3">
                             <label className="text-xs font-medium text-zinc-600">
                                 {credMode === "email_code"
-                                    ? "邮箱列表（每行一个邮箱，# 开头为注释，每批 ≤50）"
+                                    ? "邮箱列表（每行一个邮箱，可用 ---- 附收件链接自动取码；# 注释，每批 ≤50）"
                                     : "账号列表（每行：邮箱----密码----2FA链接）"}
                             </label>
                             <textarea
@@ -1147,7 +1149,7 @@ export default function AccountPoolPanel({ channels }: { channels: PoolChannel[]
                                 spellCheck={false}
                                 placeholder={
                                     credMode === "email_code"
-                                        ? "# 每行一个邮箱\nuser1@example.com\nuser2@example.com"
+                                        ? "# 每行一个邮箱；附收件链接可自动取码\nuser1@example.com\nuser2@example.com----https://xxx/inbox?email={email}"
                                         : "user@example.com----密码----https://2fa.live/tok/..."
                                 }
                                 className="mt-1 w-full rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 font-mono text-xs text-zinc-800 outline-none focus:border-emerald-300 focus:bg-white"

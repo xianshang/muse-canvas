@@ -520,3 +520,28 @@ python tests/test_session_health.py
 缺失或损坏的时长信息会被拒绝。PDF 页数、文档解析和账号权限仍由 Muse 上游校验，
 本项目的附件确认只表示文件进入输入区，不保证上游能够读取每一种文件。
 Chromium 与服务必须能访问同一份素材文件；临时素材位于浏览器 profile 目录并在任务结束后清理。
+
+## MuseCanvas 本地扩展：邮箱收件链接自动取码
+
+在「邮箱验证码批量登录」基础上，可从发号平台给的收件地址自动读取验证码，无需人工在弹窗里逐项填码。
+两种配置方式可同时用，**逐行地址优先**：
+
+1. 逐行指定：邮箱后加 `----收件链接`，URL 支持 `{email}` / `{local}` / `{domain}` 占位。
+   例：`user@example.com----https://xxx/inbox?email={email}`
+2. 全局模板：在 `.env`（不进仓库）设 `MUSE2API_INBOX_URL_TEMPLATE=https://xxx/inbox?email={email}`。
+
+可选 `.env` 配置：
+
+| 变量 | 说明 |
+| --- | --- |
+| `MUSE2API_INBOX_MODE` | `url`（默认）/ `mailtm` / `off` |
+| `MUSE2API_INBOX_TIMEOUT` / `MUSE2API_INBOX_INTERVAL` | 轮询总时长与间隔，默认 180s / 3s |
+| `MUSE2API_INBOX_BASELINE` | `1`（默认）把首次响应里的码视为旧码忽略，只认新到的码；`0` 出现即用 |
+| `MUSE2API_INBOX_HEADERS` | 附加请求头，JSON 字符串 |
+| `MUSE2API_INBOX_PROXY` | 收件地址走的网络出口，默认取 `MUSE2API_BROWSER_PROXY` |
+| `MUSE2API_INBOX_MAILTM_API` / `MUSE2API_INBOX_MAILTM_PASSWORD` | `mailtm` 模式的 API 根与邮箱密码 |
+
+收件地址返回 JSON 或 HTML/纯文本均可：递归收集所有字符串，按 4–8 位数字提取候选码，6 位优先，
+过滤年份等干扰。取到码后复用 `/admin/credential-imports/{jobId}/code` 通道提交，与人工提交谁先到谁生效；
+未配置或超时则完全回退到人工填码。状态里的 `auto_inbox` 只表示该项是否启用自动取码，
+不回显收件地址或验证码。实现见 `inbox_poller.py`，接入点见 `credential_import.py`。

@@ -23,6 +23,8 @@ import threading
 import time
 import uuid
 
+import inbox_poller
+
 log = logging.getLogger("muse2api.credential_import")
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -51,13 +53,22 @@ def parse_rows(mode: str, raw: str) -> list[dict]:
     seen, out = set(), []
     for i, line in enumerate(lines, 1):
         if mode == "email_code":
-            if not EMAIL_RE.match(line) or len(line) > 254:
+            # 每行一个邮箱；可选 ----收件链接（发号平台给的验证码收取地址，含 {email} 占位）
+            parts = [p.strip() for p in re.split(r"-{3,}", line)]
+            if len(parts) > 2:
+                raise ValueError(f"第 {i} 行格式应为：邮箱 或 邮箱----收件链接")
+            email = parts[0]
+            inbox_url = parts[1] if len(parts) == 2 else ""
+            if not EMAIL_RE.match(email) or len(email) > 254:
                 raise ValueError(f"第 {i} 行邮箱格式不正确")
-            key = line.lower()
+            if inbox_url and not re.match(r"^https?://\S+$", inbox_url):
+                raise ValueError(f"第 {i} 行收件链接须为 http(s) URL")
+            key = email.lower()
             if key in seen:
                 raise ValueError(f"第 {i} 行邮箱重复")
             seen.add(key)
-            out.append({"email": line, "password": "", "otp_url": ""})
+            out.append({"email": email, "password": "", "otp_url": "",
+                        "inbox_url": inbox_url})
         elif mode == "password_totp":
             parts = [p.strip() for p in re.split(r"-{3,}", line)]
             if len(parts) != 3:
@@ -73,7 +84,8 @@ def parse_rows(mode: str, raw: str) -> list[dict]:
             if key in seen:
                 raise ValueError(f"第 {i} 行邮箱重复")
             seen.add(key)
-            out.append({"email": email, "password": password, "otp_url": otp_url})
+            out.append({"email": email, "password": password, "otp_url": otp_url,
+                        "inbox_url": ""})
         else:
             raise ValueError("不支持的导入方式，仅支持 email_code / password_totp")
     return out
@@ -187,7 +199,8 @@ class CredentialImportManager:
         rows = parse_rows(mode, raw)
         job_id = "ci_" + uuid.uuid4().hex[:14]
         items = [
-            {"index": i, "email": r["email"], "state": "pending", "error": "", "account_id": ""}
+            {"index": i, "email": r["email"], "state": "pending", "error": "",
+             "account_id": "", "auto_inbox": bool(r.get("inbox_url") or inbox_poller.enabled())}
             for i, r in enumerate(rows)
         ]
         with self._lock:
@@ -295,6 +308,22 @@ class CredentialImportManager:
         with self._lock:
             self._secrets.pop(job_id, None)   # 任务结束即清空内存凭据
 
+    def _auto_code(self, job_id: str, idx: int, email: str, inbox_url: str):
+        """后台从收件地址取码并复用人工提交通道；与人工提交谁先到谁生效。"""
+        try:
+            code = inbox_poller.fetch_code(email, inbox_url=inbox_url or None)
+        except Exception as exc:  # noqa: BLE001
+            log.info("自动取码异常: %s", type(exc).__name__)
+            return
+        if not code:
+            return
+        try:
+            self.submit_code(job_id, idx, code)
+            log.info("自动取码已提交（索引 %s）", idx)
+        except (ValueError, KeyError):
+            # 人工已提交 / 任务已结束，忽略
+            pass
+
     def _login_one(self, job_id: str, idx: int, row: dict, mode: str, key):
         self._set_item(job_id, idx, state="running")
         engine = self.engine
@@ -358,6 +387,11 @@ class CredentialImportManager:
                 raise RuntimeError("未出现验证码输入框（页面：%s）" % body[:80].replace("\n", " "))
 
             self._set_item(job_id, idx, state="awaiting_code")
+            inbox_url = row.get("inbox_url") or ""
+            if inbox_url or inbox_poller.enabled():
+                threading.Thread(target=self._auto_code,
+                                 args=(job_id, idx, row["email"], inbox_url),
+                                 name="cred-auto-code", daemon=True).start()
             ev = self._code_events[key]
             ev.wait(timeout=CODE_TIMEOUT)
             code = self._code_values.get(key, "")
