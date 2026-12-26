@@ -152,7 +152,7 @@ export default function ProviderCenterPage() {
         : [];
 
     return (
-        <div className="h-full overflow-y-auto bg-zinc-50/70 px-6 py-6 text-zinc-900">
+        <div className="min-h-full bg-zinc-50/70 px-6 py-6 text-zinc-900">
             <div className="mx-auto max-w-5xl space-y-5">
                 <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-white p-5">
                     <div>
