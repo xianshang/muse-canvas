@@ -145,7 +145,8 @@ class AccountPoolManager:
 
     def acquire(self, account_id: str | None = None, preferred_id: str | None = None,
                 rotate: bool = True, force_rotate: bool = False,
-                timeout: float = 60.0, record_use: bool = True) -> dict:
+                timeout: float = 60.0, record_use: bool = True,
+                prefer: bool = False) -> dict:
         deadline = time.monotonic() + timeout
         with self.cond:
             while True:
@@ -174,6 +175,7 @@ class AccountPoolManager:
                         force_rotate=force_rotate,
                         exclude_ids=self.busy_accounts,
                         record_use=record_use,
+                        prefer=prefer,
                     )
                     if acc:
                         self.busy_accounts.add(acc["id"])
@@ -1215,10 +1217,12 @@ def _run_generation_locked(prompt: str, kind: str, timeout: int,
                     reference_images: list[str] | None = None,
                     deadline=None) -> tuple[dict, str | None]:
     remaining_wait = int(deadline - time.monotonic()) if deadline is not None else timeout
+    # 出图（定妆/首帧）优先用 MUSE2API_PREFERRED_ACCOUNT 指定的账号；视频和对话照常轮转。
     acc = ACCOUNT_POOL.acquire(account_id=account_id,
                                preferred_id=None,
                                rotate=True,
-                               timeout=max(1, remaining_wait))
+                               timeout=max(1, remaining_wait),
+                               prefer=(kind == "image"))
     cur_acc = acc
     last_exc = None
     try:

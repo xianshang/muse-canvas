@@ -128,6 +128,10 @@ class Config:
     # 保持会话活性不失效，但依然不会参与正常业务生图、生视频与对话轮转调度。
     keepalive_disabled_accounts: bool = field(
         default_factory=lambda: _env("MUSE2API_KEEPALIVE_DISABLED_ACCOUNTS", "0").strip() != "0")
+    # 优先账号：填 label 或 id（如 acc-53）。选号时只要它健康、不在冷却且空闲就先用它，
+    # 它繁忙/失败/冷却时照常回落到其他账号轮转。
+    preferred_account: str = field(
+        default_factory=lambda: _env("MUSE2API_PREFERRED_ACCOUNT", "acc-53").strip())
 
     @property
     def data_dir(self) -> str:

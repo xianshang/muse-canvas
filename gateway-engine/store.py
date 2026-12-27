@@ -254,7 +254,7 @@ class Store:
     def pick_account(self, preferred_id: str | None = None, rotate: bool = True,
                      force_rotate: bool = False, exclude_id: str | None = None,
                      exclude_ids: set[str] | list[str] | None = None,
-                     record_use: bool = True) -> dict | None:
+                     record_use: bool = True, prefer: bool = False) -> dict | None:
         """选择可用账号：优先复用当前已预热的健康账号（减少切号重连耗时），每满 15 次或遇错自动轮转。
         exclude_ids: 需要排除的账号 ID 集合（例如正在被其他并发线程占用的账号）。"""
         with _LOCK:
@@ -276,6 +276,18 @@ class Store:
                     return None
                 elif len(live) > 1:
                     live = [a for a in live if a["id"] != exclude_id] or live
+            # 优先账号（仅出图传 prefer=True）：健康、空闲、未冷却时先用它；繁忙或异常时照常走下面的轮转。
+            pref_key = (getattr(self.cfg, "preferred_account", "") or "").strip() if prefer else ""
+            if pref_key and not force_rotate:
+                for a in live:
+                    if (a["id"] == pref_key or a.get("label") == pref_key) and a.get("ok") is not False:
+                        self._sticky_id = a["id"]
+                        self._sticky_count = 1
+                        if record_use:
+                            a["last_used"] = time.time()
+                            a["use_count"] = a.get("use_count", 0) + 1
+                            _write(self.cfg.accounts_file, self.accounts)
+                        return a
             if preferred_id and not rotate and not force_rotate:
                 for a in live:
                     if a["id"] == preferred_id and a.get("ok") is not False:
