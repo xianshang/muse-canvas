@@ -723,24 +723,15 @@ export default function StudioHomePage() {
             ]);
             setSendingIntake(true);
             try {
-                const res = await studioFetch<{ choices?: Array<{ message?: { content?: string } }> }>(
-                    "/api/models/agent",
-                    {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                            groupId: "gateway-default",
-                            model: "muse-spark",
-                            protocol: "chat-completions",
-                            protocolHeaders: {},
-                            stream: false,
-                            body: { messages: [{ role: "user", content: cleanText }], stream: false },
-                        }),
-                    },
-                );
-                const answer = res.ok
-                    ? res.data?.choices?.[0]?.message?.content?.trim() || "（模型返回了空内容）"
-                    : `模型调用失败：${res.error || "未知错误"}`;
+                const res = await studioFetch<{ text?: string; model?: string }>("/api/studio/chat", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ text: cleanText }),
+                });
+                const answer =
+                    res.ok && res.data?.text?.trim()
+                        ? res.data.text.trim()
+                        : `模型调用失败：${res.error || "模型没有返回内容，请稍后重试。"}`;
                 appendMessages(activeChatKey, [
                     { id: uid("ai"), role: "assistant", text: answer, timestamp: nowTime() },
                 ]);

@@ -16,6 +16,7 @@ import {
     type PipelineStoryBrief,
 } from "./orchestrator.js";
 import type { StoryboardService, StoryboardShotRecord, StudioProjectRecord } from "./storyboard.js";
+import { completeStudioChat, requestChatCompletion, type StudioChatReply } from "./chat.js";
 
 export type AssistantSlotKey = "idea" | "genre" | "lead" | "setting" | "hook";
 
@@ -289,28 +290,17 @@ class AssistantChatClient {
             const envBase = process.env.STUDIO_ASSISTANT_CHAT_BASE_URL?.trim();
             let text = "";
             if (envBase) {
-                const base = envBase.replace(/\/+$/, "");
-                const model = process.env.STUDIO_ASSISTANT_CHAT_MODEL?.trim() || "muse-spark";
-                const apiKey = process.env.STUDIO_ASSISTANT_CHAT_API_KEY?.trim() || "";
-                const res = await fetch(`${base}/chat/completions`, {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                        ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
-                    },
-                    body: JSON.stringify({
-                        model,
-                        messages: [
-                            { role: "system", content: opts.system },
-                            { role: "user", content: opts.user },
-                        ],
-                        temperature: opts.temperature ?? 0.4,
-                    }),
-                    signal: AbortSignal.timeout(timeoutMs),
+                text = await requestChatCompletion({
+                    baseUrl: envBase,
+                    apiKey: process.env.STUDIO_ASSISTANT_CHAT_API_KEY?.trim() || "",
+                    model: process.env.STUDIO_ASSISTANT_CHAT_MODEL?.trim() || "muse-spark",
+                    messages: [
+                        { role: "system", content: opts.system },
+                        { role: "user", content: opts.user },
+                    ],
+                    temperature: opts.temperature ?? 0.4,
+                    timeoutMs,
                 });
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-                text = json.choices?.[0]?.message?.content ?? "";
             } else {
                 const pub = this.providers.getPublicConfig();
                 if (pub.activeProviderId !== "openai-compatible") return null;
@@ -403,6 +393,11 @@ export class StudioAssistantService {
             this.storage.studioDb.db.prepare("DELETE FROM assistant_sessions WHERE conversation_key = ?").run(aliasKey);
         }
         session.conversationKey = mainKey;
+    }
+
+    /** 左栏「AI 对话」：按已配置渠道解析真实文本分组/模型并做非流式对话（不写死 groupId/model）。 */
+    async directChat(input: { text: string; timeoutMs?: number }): Promise<StudioChatReply> {
+        return completeStudioChat(this.storage, input);
     }
 
     private pushHistory(session: AssistantSession, userText: string, assistantText: string): void {

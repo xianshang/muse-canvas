@@ -41,7 +41,7 @@ import threading
 import time
 import uuid
 import zipfile
-
+from urllib.parse import urlsplit
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
@@ -2469,7 +2469,41 @@ def delete_single_media(name: str, _=Depends(auth)):
 
 
 # ------------------------- 前端页面 -------------------------
-def _admin_html() -> str:
+def _admin_request_is_local(request: Request | None) -> bool:
+    """只有同源 / 本机直接打开的管理页才注入 API Key。
+
+    防止任意网站 fetch http://127.0.0.1:18610/admin 读到密钥：
+    - Sec-Fetch-Site 为 same-origin / none（地址栏直接打开）才注入；
+    - cross-site / same-site 一律不注入；
+    - 旧浏览器没有该头时，用 Origin / Referer 的主机是否与当前请求 Host 一致（本机回环）兜底。
+    """
+    if request is None:
+        return False
+    headers = request.headers
+    site = (headers.get("sec-fetch-site") or "").strip().lower()
+    if site in ("same-origin", "none"):
+        return True
+    if site in ("cross-site", "same-site"):
+        return False
+    host = (headers.get("host") or "").strip().lower()
+    for name in ("origin", "referer"):
+        value = (headers.get(name) or "").strip()
+        if not value:
+            continue
+        try:
+            parts = urlsplit(value)
+        except ValueError:
+            return False
+        hostname = (parts.hostname or "").lower()
+        if parts.scheme not in ("http", "https") or hostname not in ("127.0.0.1", "localhost", "::1"):
+            return False
+        if host and (parts.netloc or "").lower() != host:
+            return False
+        return True
+    return False
+
+
+def _admin_html(request: Request | None = None) -> str:
     p = os.path.join(BASE_DIR, "admin.html")
     try:
         with open(p, encoding="utf-8") as f:
@@ -2480,10 +2514,10 @@ def _admin_html() -> str:
                 "<h2>muse2api</h2><p>管理页面文件 admin.html 缺失。</p>"
                 "<p>接口可用：<code>/v1/images/generations</code>、"
                 "<code>/v1/videos</code></p></body>")
-    # 本机部署：把服务端持有的 API Key 注入管理页，免去每次手填。
-    # 仅监听 127.0.0.1，密钥本就在 .env / .env.local，HTML 源码可见属于本机可信范围；
-    # 同时避免内置预览 iframe 的 localStorage 被隔离导致「每次都要粘贴」。
-    if CFG.api_key:
+    # 本机部署：只给同源 / 地址栏直接打开的管理页注入 API Key，免去每次手填；
+    # 跨站页面（例如别的网页 fetch /admin）拿到的 HTML 不带注入脚本，
+    # 页面原有的手动粘贴和 ?key= 登录仍可用。
+    if CFG.api_key and _admin_request_is_local(request):
         inject = ("<script>window.__MUSE2API_LOCAL_KEY__="
                   + json.dumps(CFG.api_key, ensure_ascii=False).replace("<", "\\u003c")
                   + ";</script>")
@@ -2492,13 +2526,13 @@ def _admin_html() -> str:
 
 
 @app.get("/", response_class=HTMLResponse)
-def index():
-    return HTMLResponse(_admin_html(), headers={"Cache-Control": "no-store"})
+def index(request: Request):
+    return HTMLResponse(_admin_html(request), headers={"Cache-Control": "no-store", "Vary": "Sec-Fetch-Site, Origin, Referer"})
 
 
 @app.get("/admin", response_class=HTMLResponse)
-def admin_page():
-    return HTMLResponse(_admin_html(), headers={"Cache-Control": "no-store"})
+def admin_page(request: Request):
+    return HTMLResponse(_admin_html(request), headers={"Cache-Control": "no-store", "Vary": "Sec-Fetch-Site, Origin, Referer"})
 
 
 

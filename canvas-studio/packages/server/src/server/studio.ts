@@ -30,6 +30,7 @@ import {
     type IntakeMode,
 } from "../studio/intake.js";
 import { StudioAssistantService } from "../studio/assistant.js";
+import { StudioChatError } from "../studio/chat.js";
 import { checkFfmpegHealth } from "../video/ffmpeg.js";
 import {
     CharacterProfileError,
@@ -97,6 +98,12 @@ function handleStudioError(res: Response, error: unknown) {
     }
     if (error instanceof IntakeSecurityError) {
         return void res.status(400).json({
+            ok: false,
+            error: { code: error.code, message: error.message },
+        });
+    }
+    if (error instanceof StudioChatError) {
+        return void res.status(error.httpStatus).json({
             ok: false,
             error: { code: error.code, message: error.message },
         });
@@ -188,6 +195,26 @@ export function mountStudio(app: Express, services: StudioServices) {
                 option: parsed.option,
             });
             res.status(200).json({ ok: true, ...result });
+        } catch (error) {
+            handleStudioError(res, error);
+        }
+    });
+    // 左栏「AI 对话」：由服务端从已配置渠道里解析真实可用的文本分组与模型，前端不再写死 groupId/model
+    app.post("/api/studio/chat", jsonParser, async (req, res) => {
+        try {
+            const parsed = z
+                .object({
+                    text: z.string().trim().min(1, "请输入要发送的内容").max(8000),
+                })
+                .parse(req.body ?? {});
+            const result = await assistant.directChat({ text: parsed.text });
+            res.json({
+                ok: true,
+                text: result.text,
+                model: result.model,
+                channelName: result.channelName,
+                groupName: result.groupName,
+            });
         } catch (error) {
             handleStudioError(res, error);
         }
