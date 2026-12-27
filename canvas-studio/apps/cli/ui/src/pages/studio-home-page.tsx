@@ -7,6 +7,8 @@ import type { CastingAngle, CharacterProfilePatch } from "../components/studio/c
 import { StudioTopBar } from "../components/studio/top-bar";
 import type {
     AssetDrawerTab,
+    AssistantQuestion,
+    AssistantQuestionOption,
     CenterViewMode,
     ChatMessage,
     ConfirmationAction,
@@ -61,6 +63,23 @@ interface IntakeApiResponse {
     skippedFiles: Array<{ filename: string; reason: string }>;
     summary: string;
     confirmationCard: ConfirmationCardData;
+}
+interface AssistantApiResponse {
+    ok: boolean;
+    kind: "intake" | "question" | "script_draft" | "stage_card" | "reply";
+    reply: string;
+    modeLabel?: string;
+    resumedStage?: StageIndex;
+    resumedStageLabel?: string;
+    project?: StudioProject;
+    pipeline?: WorkspaceSnapshot["pipeline"];
+    shots?: StoryboardShot[];
+    ingestedAssets?: StudioAsset[];
+    skippedFiles?: Array<{ filename: string; reason: string }>;
+    confirmationCard?: ConfirmationCardData;
+    questions?: AssistantQuestion[];
+    brief?: { missing?: string[] };
+    engine?: "llm" | "rule";
 }
 
 function nowTime(): string {
@@ -245,7 +264,7 @@ function buildWelcomeMessage(ws: WorkspaceSnapshot | null): ChatMessage {
         return {
             id: uid("welcome"),
             role: "assistant",
-            text: "欢迎来到创作工作台。把一句话创意、现成剧本、分镜表、素材文件，或者整个项目 .zip 直接拖进来，我会自动识别进度并从对应阶段接力。",
+            text: "欢迎来到创作工作台。这里是「边问边做」：先说说你的故事想法，我会问几个关键问题并给出可点选项，信息齐了马上生成剧本草案和确认卡。任何出图、出视频都要你点确认，不会自动消耗额度。也可以直接粘贴剧本/分镜表或拖入素材、项目 .zip。",
             timestamp: nowTime(),
         };
     }
@@ -255,7 +274,7 @@ function buildWelcomeMessage(ws: WorkspaceSnapshot | null): ChatMessage {
     return {
         id: uid("welcome"),
         role: "assistant",
-        text: `已加载项目《${ws.project.title}》（${ws.shots.length} 镜 · 分镜图 ${imgCount} · 视频 ${vidCount}）。你可以直接点击下方卡片推进当前阶段，或把新剧本、分镜、素材 / .zip 拖进对话框接力创作。`,
+        text: `已加载项目《${ws.project.title}》（${ws.shots.length} 镜 · 分镜图 ${imgCount} · 视频 ${vidCount}）。我会跟着当前流水线阶段和闸门走：你可以直接点下方卡片确认下一步，或告诉我要改哪里（例如「主角改成女记者苏晚」）。生成动作仍然要你点确认，不会自动消耗额度。`,
         confirmationCard: nextCard ?? undefined,
         timestamp: nowTime(),
     };
@@ -489,6 +508,65 @@ export default function StudioHomePage() {
         }
     };
 
+    /** 统一落地「边问边做」响应：问题卡片 / 剧本草案 / 当前阶段确认卡 / 五模式导入 */
+    const applyAssistantResult = useCallback(
+        async (data: AssistantApiResponse, userMsg: ChatMessage, originKey: string) => {
+            const targetProjectId = data.project?.id;
+            const assistantMsg: ChatMessage = {
+                id: uid("ast"),
+                role: "assistant",
+                text: data.reply,
+                modeLabel: data.modeLabel,
+                resumedStageLabel: data.resumedStageLabel,
+                questions: data.questions && data.questions.length > 0 ? data.questions : undefined,
+                confirmationCard: data.confirmationCard
+                    ? {
+                          ...data.confirmationCard,
+                          pipelineId: data.pipeline?.id,
+                          projectId: targetProjectId,
+                      }
+                    : undefined,
+                timestamp: nowTime(),
+            };
+            setMessagesByProject((prev) => {
+                if (targetProjectId && targetProjectId !== originKey) {
+                    return {
+                        ...prev,
+                        [targetProjectId]: [...(prev[targetProjectId] ?? []), userMsg, assistantMsg],
+                    };
+                }
+                const key = targetProjectId ?? originKey;
+                return { ...prev, [key]: [...(prev[key] ?? []), assistantMsg] };
+            });
+
+            if (targetProjectId && targetProjectId !== activeProjectId) {
+                setActiveProjectId(targetProjectId);
+                window.localStorage.setItem(STORAGE_KEY_PROJECT, targetProjectId);
+            }
+            if (data.pipeline && targetProjectId) {
+                await Promise.all([loadProjects(), loadOverview()]);
+                await loadWorkspace(targetProjectId, { autoStage: false, seedWelcomeIfEmpty: false });
+                if (data.resumedStage) setFocusedStage(data.resumedStage);
+                setCanvasRevision((r) => r + 1);
+            }
+            if (data.kind === "intake") {
+                if (data.ingestedAssets && data.ingestedAssets.length > 0) {
+                    const cats = new Set(data.ingestedAssets.map((a) => a.category));
+                    if (cats.has("final_video")) setAssetTab("finals");
+                    else if (cats.has("video") || cats.has("bgm") || cats.has("voice") || cats.has("sfx")) setAssetTab("media");
+                    else if (cats.has("image")) setAssetTab("images");
+                    else setAssetTab("casting");
+                }
+                showToast("ok", `${data.modeLabel ?? "智能导入"}已接力至「${data.resumedStageLabel ?? "当前阶段"}」`);
+            } else if (data.kind === "script_draft") {
+                showToast("ok", "剧本草案已生成，请在卡片中确认");
+            } else if (data.kind === "stage_card") {
+                showToast("ok", `已定位当前阶段：${data.resumedStageLabel ?? "流水线"}`);
+            }
+        },
+        [activeProjectId, loadOverview, loadProjects, loadWorkspace, showToast],
+    );
+
     const handleSendIntake = useCallback(
         async ({ text, files }: { text: string; files: File[] }) => {
             const cleanText = text.trim();
@@ -505,8 +583,8 @@ export default function StudioHomePage() {
             setSendingIntake(true);
 
             try {
-                let res: { ok: boolean; data?: IntakeApiResponse; error?: string; code?: string };
                 if (files.length > 0) {
+                    // 带文件仍走原五模式智能导入（ZIP/剧本/分镜表/素材）
                     const form = new FormData();
                     if (cleanText) form.append("text", cleanText);
                     if (activeProjectId) form.append("projectId", activeProjectId);
@@ -514,80 +592,124 @@ export default function StudioHomePage() {
                     for (const f of files) {
                         form.append("files", f, f.name);
                     }
-                    res = await studioFetch<IntakeApiResponse>("/api/studio/intake", {
+                    const res = await studioFetch<IntakeApiResponse>("/api/studio/intake", {
                         method: "POST",
                         body: form,
                     });
+                    if (!res.ok || !res.data) {
+                        appendMessages(activeChatKey, [
+                            {
+                                id: uid("err"),
+                                role: "assistant",
+                                text: `解析未通过：${res.error || "请检查输入内容或文件格式后重试。"}`,
+                                timestamp: nowTime(),
+                            },
+                        ]);
+                        showToast("err", res.error || "智能导入失败");
+                        return;
+                    }
+                    const intakeData = res.data;
+                    await applyAssistantResult(
+                        {
+                            ok: true,
+                            kind: "intake",
+                            reply: intakeData.summary,
+                            modeLabel: intakeData.modeLabel,
+                            resumedStage: intakeData.resumedStage,
+                            resumedStageLabel: intakeData.resumedStageLabel,
+                            project: intakeData.project,
+                            pipeline: intakeData.pipeline,
+                            shots: intakeData.shots,
+                            ingestedAssets: intakeData.ingestedAssets,
+                            skippedFiles: intakeData.skippedFiles,
+                            confirmationCard: intakeData.confirmationCard,
+                        },
+                        userMsg,
+                        activeChatKey,
+                    );
                 } else {
-                    res = await studioFetch<IntakeApiResponse>("/api/studio/intake", {
+                    // 纯文本：走「边问边做」对话推进（信息不足先问可点选项，够了出草案/阶段确认卡）
+                    const res = await studioFetch<AssistantApiResponse>("/api/studio/assistant/chat", {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({
                             text: cleanText,
                             projectId: activeProjectId ?? undefined,
+                            conversationId: activeChatKey,
                             aspectRatio,
                         }),
                     });
+                    if (!res.ok || !res.data) {
+                        appendMessages(activeChatKey, [
+                            {
+                                id: uid("err"),
+                                role: "assistant",
+                                text: `没接住这一步：${res.error || "请稍后重试，或检查输入内容。"}`,
+                                timestamp: nowTime(),
+                            },
+                        ]);
+                        showToast("err", res.error || "创作助手暂时不可用");
+                        return;
+                    }
+                    await applyAssistantResult(res.data, userMsg, activeChatKey);
                 }
+            } finally {
+                setSendingIntake(false);
+            }
+        },
+        [activeChatKey, activeProjectId, appendMessages, applyAssistantResult, aspectRatio, showToast],
+    );
 
+    /** 点击问题卡片里的可点选项：带上 questionId/optionId 提交，原消息收起并继续推进 */
+    const handleAnswerOption = useCallback(
+        async (messageId: string, question: AssistantQuestion, option: AssistantQuestionOption) => {
+            if (sendingIntake) return;
+            const userMsg: ChatMessage = {
+                id: uid("usr"),
+                role: "user",
+                text: option.label,
+                timestamp: nowTime(),
+            };
+            setMessagesByProject((prev) => ({
+                ...prev,
+                [activeChatKey]: [
+                    ...(prev[activeChatKey] ?? []).map((m) =>
+                        m.id === messageId ? { ...m, questions: undefined, answeredLabel: option.label } : m,
+                    ),
+                    userMsg,
+                ],
+            }));
+            setSendingIntake(true);
+            try {
+                const res = await studioFetch<AssistantApiResponse>("/api/studio/assistant/chat", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        text: option.label,
+                        projectId: activeProjectId ?? undefined,
+                        conversationId: activeChatKey,
+                        aspectRatio,
+                        option: { questionId: question.id, optionId: option.id },
+                    }),
+                });
                 if (!res.ok || !res.data) {
                     appendMessages(activeChatKey, [
                         {
                             id: uid("err"),
                             role: "assistant",
-                            text: `解析未通过：${res.error || "请检查输入内容或文件格式后重试。"}`,
+                            text: `没接住这一步：${res.error || "请再点一次，或直接在输入框里回答。"}`,
                             timestamp: nowTime(),
                         },
                     ]);
-                    showToast("err", res.error || "智能导入失败");
+                    showToast("err", res.error || "提交选项失败");
                     return;
                 }
-
-                const intakeData = res.data;
-                const targetProjectId = intakeData.project.id;
-                const assistantMsg: ChatMessage = {
-                    id: uid("ast"),
-                    role: "assistant",
-                    text: intakeData.summary,
-                    modeLabel: intakeData.modeLabel,
-                    resumedStageLabel: intakeData.resumedStageLabel,
-                    confirmationCard: {
-                        ...intakeData.confirmationCard,
-                        pipelineId: intakeData.pipeline?.id,
-                        projectId: targetProjectId,
-                    },
-                    timestamp: nowTime(),
-                };
-
-                if (targetProjectId !== activeProjectId) {
-                    setMessagesByProject((prev) => ({
-                        ...prev,
-                        [targetProjectId]: [...(prev[targetProjectId] ?? []), userMsg, assistantMsg],
-                    }));
-                    setActiveProjectId(targetProjectId);
-                    window.localStorage.setItem(STORAGE_KEY_PROJECT, targetProjectId);
-                } else {
-                    appendMessages(targetProjectId, [assistantMsg]);
-                }
-
-                await Promise.all([loadProjects(), loadOverview()]);
-                await loadWorkspace(targetProjectId, { autoStage: false, seedWelcomeIfEmpty: false });
-                setFocusedStage(intakeData.resumedStage);
-                setCanvasRevision((r) => r + 1);
-
-                if (intakeData.ingestedAssets.length > 0) {
-                    const cats = new Set(intakeData.ingestedAssets.map((a) => a.category));
-                    if (cats.has("final_video")) setAssetTab("finals");
-                    else if (cats.has("video") || cats.has("bgm") || cats.has("voice") || cats.has("sfx")) setAssetTab("media");
-                    else if (cats.has("image")) setAssetTab("images");
-                    else setAssetTab("casting");
-                }
-                showToast("ok", `${intakeData.modeLabel}已接力至「${intakeData.resumedStageLabel}」`);
+                await applyAssistantResult(res.data, userMsg, activeChatKey);
             } finally {
                 setSendingIntake(false);
             }
         },
-        [activeChatKey, activeProjectId, appendMessages, aspectRatio, loadOverview, loadProjects, loadWorkspace, showToast],
+        [activeChatKey, activeProjectId, appendMessages, applyAssistantResult, aspectRatio, sendingIntake, showToast],
     );
 
     const runApproveGate = useCallback(
@@ -1538,6 +1660,7 @@ export default function StudioHomePage() {
                     aspectRatio={aspectRatio}
                     onChangeAspectRatio={setAspectRatio}
                     onSendIntake={handleSendIntake}
+                    onAnswerOption={handleAnswerOption}
                     onConfirmCard={handleConfirmCard}
                     onClearChat={() =>
                         setMessagesByProject((prev) => ({

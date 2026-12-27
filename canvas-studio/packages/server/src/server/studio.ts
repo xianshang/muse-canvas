@@ -29,6 +29,7 @@ import {
     type IntakeFileInput,
     type IntakeMode,
 } from "../studio/intake.js";
+import { StudioAssistantService } from "../studio/assistant.js";
 import { checkFfmpegHealth } from "../video/ffmpeg.js";
 import {
     CharacterProfileError,
@@ -142,6 +143,7 @@ export function mountStudio(app: Express, services: StudioServices) {
     const jsonParser = express.json({ limit: "60mb" });
     const { storage, providers, assets, prompts, storyboard, orchestrator, audio } = services;
     const intake = new StudioIntakeService(storage, assets, storyboard, orchestrator, audio);
+    const assistant = new StudioAssistantService(storage, providers, assets, storyboard, orchestrator, intake);
     const continuation = new ContinuationService(storage, assets, storyboard);
     const qc = new ShotQcService(storage, assets, storyboard);
     const characters = new CharacterService(storage, assets, providers, storyboard);
@@ -161,6 +163,35 @@ export function mountStudio(app: Express, services: StudioServices) {
     };
 
     // ─── 模块 0：WorkBuddy 智能 5 模式导入（支持 JSON 与 multipart/form-data） ────
+    // 左栏「创作助手 · 边问边做」：信息不足先问少量关键问题并给可点选项，齐了推进当前流水线阶段；任何生成都仍需点确认
+    app.post("/api/studio/assistant/chat", jsonParser, async (req, res) => {
+        try {
+            const parsed = z
+                .object({
+                    text: z.string().max(20000).optional(),
+                    projectId: z.string().trim().optional(),
+                    conversationId: z.string().trim().max(120).optional(),
+                    aspectRatio: z.enum(["9:16", "16:9", "1:1"]).optional(),
+                    option: z
+                        .object({
+                            questionId: z.string().trim().min(1).max(80),
+                            optionId: z.string().trim().min(1).max(80),
+                        })
+                        .optional(),
+                })
+                .parse(req.body ?? {});
+            const result = await assistant.chat({
+                text: parsed.text,
+                projectId: parsed.projectId || undefined,
+                conversationId: parsed.conversationId || undefined,
+                aspectRatio: parsed.aspectRatio,
+                option: parsed.option,
+            });
+            res.status(200).json({ ok: true, ...result });
+        } catch (error) {
+            handleStudioError(res, error);
+        }
+    });
     app.post("/api/studio/intake", async (req, res) => {
         try {
             const contentType = String(req.headers["content-type"] ?? "");

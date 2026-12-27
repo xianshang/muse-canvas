@@ -351,6 +351,20 @@ export interface ConfirmationCardData {
     confirmedNote?: string;
 }
 
+export interface AssistantQuestionOption {
+    id: string;
+    label: string;
+    hint?: string;
+}
+
+export interface AssistantQuestion {
+    id: string;
+    slot?: string;
+    prompt: string;
+    options: AssistantQuestionOption[];
+    allowFreeText?: boolean;
+}
+
 export interface ChatMessage {
     id: string;
     role: "user" | "assistant";
@@ -359,5 +373,8 @@ export interface ChatMessage {
     modeLabel?: string;
     resumedStageLabel?: string;
     confirmationCard?: ConfirmationCardData;
+    /** 「边问边做」关键问题：可点选项，点选后原消息收起 */
+    questions?: AssistantQuestion[];
+    answeredLabel?: string;
     timestamp: string;
 }

@@ -87,6 +87,41 @@ export interface PipelineAssetPlan {
     props: Array<{ name: string; visualPrompt: string; assetId?: string }>;
 }
 
+/** 「边问边做」收集到的故事简报：用于把用户回答真正写进剧本草案，而不是套固定模板 */
+export interface PipelineStoryBrief {
+    idea?: string;
+    title?: string;
+    genre?: string;
+    leadName?: string;
+    leadRole?: string;
+    coLeadName?: string;
+    coLeadRole?: string;
+    setting?: string;
+    hook?: string;
+    synopsis?: string;
+    shotCount?: number;
+}
+
+/** 由对话模型生成的剧本/分镜草案（服务端只接受白名单字段，失败时回退到简报模板） */
+export interface PipelinePlanOverride {
+    title?: string;
+    logline?: string;
+    synopsis?: string;
+    beats?: Array<{ scene?: number; heading: string; action: string; dialogue?: string }>;
+    characters?: Array<{ name: string; role?: string }>;
+    scenes?: Array<{ name: string; lighting?: string; visualPrompt?: string }>;
+    props?: Array<{ name: string; visualPrompt?: string }>;
+    shots?: Array<{
+        scene?: number;
+        shot?: number;
+        title?: string;
+        camera?: string;
+        dialogue?: string;
+        prompt?: string;
+        durationSec?: number;
+    }>;
+}
+
 export interface AgentPipelineRecord {
     id: string;
     projectId: string;
@@ -115,6 +150,81 @@ export const startPipelineSchema = z.object({
     aspectRatio: z.enum(["9:16", "16:9", "1:1"]).default("9:16"),
     shotCount: z.number().int().min(2).max(8).default(4),
     projectId: z.string().trim().optional(),
+    brief: z
+        .object({
+            idea: z.string().trim().max(1000).optional(),
+            title: z.string().trim().max(120).optional(),
+            genre: z.string().trim().max(80).optional(),
+            leadName: z.string().trim().max(40).optional(),
+            leadRole: z.string().trim().max(80).optional(),
+            coLeadName: z.string().trim().max(40).optional(),
+            coLeadRole: z.string().trim().max(80).optional(),
+            setting: z.string().trim().max(160).optional(),
+            hook: z.string().trim().max(240).optional(),
+            synopsis: z.string().trim().max(800).optional(),
+            shotCount: z.number().int().min(2).max(8).optional(),
+        })
+        .optional(),
+    plan: z
+        .object({
+            title: z.string().trim().max(120).optional(),
+            logline: z.string().trim().max(500).optional(),
+            synopsis: z.string().trim().max(1500).optional(),
+            beats: z
+                .array(
+                    z.object({
+                        scene: z.number().int().min(1).max(20).optional(),
+                        heading: z.string().trim().min(1).max(160),
+                        action: z.string().trim().min(1).max(800),
+                        dialogue: z.string().max(300).optional(),
+                    }),
+                )
+                .max(8)
+                .optional(),
+            characters: z
+                .array(
+                    z.object({
+                        name: z.string().trim().min(1).max(40),
+                        role: z.string().trim().max(60).optional(),
+                    }),
+                )
+                .max(6)
+                .optional(),
+            scenes: z
+                .array(
+                    z.object({
+                        name: z.string().trim().min(1).max(80),
+                        lighting: z.string().max(120).optional(),
+                        visualPrompt: z.string().max(800).optional(),
+                    }),
+                )
+                .max(6)
+                .optional(),
+            props: z
+                .array(
+                    z.object({
+                        name: z.string().trim().min(1).max(80),
+                        visualPrompt: z.string().max(800).optional(),
+                    }),
+                )
+                .max(6)
+                .optional(),
+            shots: z
+                .array(
+                    z.object({
+                        scene: z.number().int().min(1).max(20).optional(),
+                        shot: z.number().int().min(1).max(30).optional(),
+                        title: z.string().max(120).optional(),
+                        camera: z.string().max(80).optional(),
+                        dialogue: z.string().max(300).optional(),
+                        prompt: z.string().max(1000).optional(),
+                        durationSec: z.number().min(1).max(30).optional(),
+                    }),
+                )
+                .max(12)
+                .optional(),
+        })
+        .optional(),
 });
 
 export const approveGateSchema = z.object({
@@ -219,6 +329,352 @@ export class AgentOrchestratorService {
             );
     }
 
+    private genreKind(genre: string): "suspense" | "romance" | "costume" | "scifi" | "hustle" | "healing" | "default" {
+        const g = genre.toLowerCase();
+        if (/悬疑|推理|侦探|犯罪|惊悚|反转|烧脑/.test(g)) return "suspense";
+        if (/甜|恋|宠|爱情|轻喜|校园|青春/.test(g)) return "romance";
+        if (/古装|宫|权谋|江湖|武侠|仙侠|朝堂/.test(g)) return "costume";
+        if (/科幻|赛博|未来|星际|ai|机甲|脑洞/.test(g)) return "scifi";
+        if (/热血|逆袭|复仇|打脸|职场|商战|爽/.test(g)) return "hustle";
+        if (/治愈|温情|家庭|日常|治愈系/.test(g)) return "healing";
+        return "default";
+    }
+
+    private defaultLeadName(genre: string): string {
+        switch (this.genreKind(genre)) {
+            case "suspense":
+                return "沈遥";
+            case "romance":
+                return "苏糖";
+            case "costume":
+                return "谢昭";
+            case "scifi":
+                return "陆远";
+            case "hustle":
+                return "陈野";
+            case "healing":
+                return "林溪";
+            default:
+                return "主角";
+        }
+    }
+
+    private defaultCoLeadName(genre: string, leadName: string): string {
+        const candidates: Record<string, string[]> = {
+            suspense: ["陆沉舟", "顾清"],
+            romance: ["顾时砚", "温言"],
+            costume: ["萧珩", "谢明棠"],
+            scifi: ["零号", "岑星"],
+            hustle: ["周既白", "许南"],
+            healing: ["江屿", "阿澄"],
+            default: ["沈川", "顾宁"],
+        };
+        const list = candidates[this.genreKind(genre)] ?? candidates.default;
+        return list.find((n) => n !== leadName) ?? "关键对手";
+    }
+
+    private defaultSetting(genre: string): string {
+        switch (this.genreKind(genre)) {
+            case "suspense":
+                return "旧城区雨夜街角";
+            case "romance":
+                return "现代都市写字楼与街角咖啡馆";
+            case "costume":
+                return "古城长街与深宅回廊";
+            case "scifi":
+                return "近未来霓虹都市";
+            case "hustle":
+                return "深夜写字楼与地下车库";
+            case "healing":
+                return "海边小镇旧书店";
+            default:
+                return "故事主场景";
+        }
+    }
+
+    private defaultSecondScene(genre: string, setting: string): string {
+        switch (this.genreKind(genre)) {
+            case "suspense":
+                return "旧钟表店暗室";
+            case "romance":
+                return "公司茶水间与天台";
+            case "costume":
+                return "宫城偏殿";
+            case "scifi":
+                return "轨道电梯舱";
+            case "hustle":
+                return "发布会后台";
+            case "healing":
+                return "小镇灯塔下";
+            default:
+                return `${setting}·内景`;
+        }
+    }
+
+    private defaultProp(genre: string): string {
+        switch (this.genreKind(genre)) {
+            case "suspense":
+                return "加密怀表线索器";
+            case "romance":
+                return "写满批注的旧笔记本";
+            case "costume":
+                return "刻字令牌";
+            case "scifi":
+                return "全息数据芯片";
+            case "hustle":
+                return "被改动过的合同文件";
+            case "healing":
+                return "泛黄的老照片";
+            default:
+                return "关键线索道具";
+        }
+    }
+
+    private defaultHook(genre: string, leadName: string, idea: string): string {
+        switch (this.genreKind(genre)) {
+            case "suspense":
+                return `${leadName}发现所有线索最终指向自己`;
+            case "romance":
+                return `一场误会揭开后，两人的关系迎来意外转折`;
+            case "costume":
+                return `一份密令牵出被掩埋多年的旧案`;
+            case "scifi":
+                return `主角发现自己的记忆被人为改写`;
+            case "hustle":
+                return `主角在最后关头亮出反转底牌`;
+            case "healing":
+                return `一段被珍藏的往事让所有人重新出发`;
+            default:
+                return `「${idea.slice(0, 18)}」背后的真相浮出水面`;
+        }
+    }
+
+    private genreLine(genre: string, kind: "opening" | "clue" | "conflict" | "hook"): string {
+        const lines: Record<string, Record<"opening" | "clue" | "conflict" | "hook", string>> = {
+            suspense: {
+                opening: "那条线索，本不该出现在这里。",
+                clue: "时间码……竟然是明天的日期？",
+                conflict: "把东西交出来，你还能全身而退。",
+                hook: "游戏，现在才真正开始。",
+            },
+            romance: {
+                opening: "今天开始，我要把这场误会弄清楚。",
+                clue: "他刚才说的那句话，是认真的吗？",
+                conflict: "你别再自作主张了，听我说完。",
+                hook: "明天见面，我会给你答案。",
+            },
+            costume: {
+                opening: "这道密令，怎么会落到我手里？",
+                clue: "这枚令牌背后，藏着谁的姓名？",
+                conflict: "你以为进了这扇门，还能全身而退？",
+                hook: "好戏，才刚开场。",
+            },
+            scifi: {
+                opening: "系统时间……被人改过。",
+                clue: "这段记录，来自三年之后。",
+                conflict: "你触碰的是禁止改写的协议。",
+                hook: "倒计时，已经开始了。",
+            },
+            hustle: {
+                opening: "这一次，我不再退。",
+                clue: "原来漏洞一直就在他们自己手里。",
+                conflict: "今天，轮到你给我一个交代。",
+                hook: "下一站，该他们慌了。",
+            },
+            healing: {
+                opening: "有些话，我想在这里慢慢说完。",
+                clue: "这张照片背后，还写着一个人的名字。",
+                conflict: "你先别走，把这件事说清楚。",
+                hook: "明天，我们还在这里见。",
+            },
+            default: {
+                opening: "事情没有那么简单。",
+                clue: "关键线索，就藏在这里。",
+                conflict: "把真相交出来，否则别想离开。",
+                hook: "下一集，答案揭晓。",
+            },
+        };
+        return (lines[this.genreKind(genre)] ?? lines.default)[kind];
+    }
+
+    /**
+     * 根据「边问边做」收集的故事简报（可选叠加对话模型生成的 plan）合成剧本/资产/分镜草案。
+     * 与固定模板不同：角色名、题材、场景、钩子都来自用户回答；角色设定卡仍保持草稿态，闸门 2 保护不变。
+     */
+    private synthesizeFromBriefAndPlan(
+        idea: string,
+        title: string,
+        episodeNumber: number,
+        shotCount: number,
+        brief?: PipelineStoryBrief,
+        plan?: PipelinePlanOverride,
+    ): { script: PipelineScript; assetPlan: PipelineAssetPlan; shotSpecs: Array<{ scene: number; shot: number; title: string; camera: string; dialogue: string; prompt: string; durationSec: number }> } {
+        const cleanIdea = idea.trim();
+        const genre = brief?.genre?.trim() || "";
+        const makeChar = (name: string, role: string): PipelineAssetPlan["characters"][number] => ({
+            name,
+            role,
+            visualPrompt: "待补全结构化设定卡（请补全 8 项设定并确认后再生图）",
+            profile: buildCharacterProfileDraft(name, role),
+            profileConfirmed: false,
+            profileLocked: false,
+            profileDraft: true,
+            views: [],
+        });
+        const planChars = (plan?.characters ?? []).filter((c) => c.name && c.name.trim().length > 0);
+        const characters: PipelineAssetPlan["characters"] = [];
+        if (planChars.length > 0) {
+            for (const c of planChars.slice(0, 4)) characters.push(makeChar(c.name.trim(), c.role?.trim() || "主要角色"));
+        } else {
+            const leadName = brief?.leadName?.trim() || this.defaultLeadName(genre);
+            const leadRole = brief?.leadRole?.trim() || "主角";
+            characters.push(makeChar(leadName, leadRole));
+            const coName = brief?.coLeadName?.trim() || this.defaultCoLeadName(genre, leadName);
+            if (coName && coName !== leadName) characters.push(makeChar(coName, brief?.coLeadRole?.trim() || "关键对手"));
+        }
+        const leadName = characters[0]?.name ?? this.defaultLeadName(genre);
+        const leadRole = characters[0]?.role ?? "主角";
+        const coLeadName = characters[1]?.name ?? leadName;
+
+        const setting = brief?.setting?.trim() || plan?.scenes?.[0]?.name?.trim() || this.defaultSetting(genre);
+        const secondScene = plan?.scenes?.[1]?.name?.trim() || this.defaultSecondScene(genre, setting);
+        const planScenes = (plan?.scenes ?? []).filter((s) => s.name && s.name.trim().length > 0);
+        const scenes: PipelineAssetPlan["scenes"] =
+            planScenes.length > 0
+                ? planScenes.slice(0, 4).map((s, idx) => ({
+                      name: s.name.trim(),
+                      lighting: s.lighting?.trim() || (idx === 0 ? "电影冷暖对比光" : "柔和侧逆光"),
+                      visualPrompt:
+                          s.visualPrompt?.trim() ||
+                          `电影概念场景设定图，${s.name.trim()}，${genre || "短剧"}氛围，围绕「${cleanIdea}」构建空间，纵深构图与电影色彩`,
+                  }))
+                : [
+                      {
+                          name: setting,
+                          lighting: "电影冷暖对比光",
+                          visualPrompt: `电影概念场景设定图，${setting}，${genre || "短剧"}氛围，围绕「${cleanIdea}」构建主场景，纵深构图，光影层次丰富`,
+                      },
+                      {
+                          name: secondScene,
+                          lighting: "冷暖对比侧光",
+                          visualPrompt: `电影概念场景设定图，${secondScene}，与主场景「${setting}」形成空间反差，氛围克制而有张力`,
+                      },
+                  ];
+
+        const planProps = (plan?.props ?? []).filter((p) => p.name && p.name.trim().length > 0);
+        const props: PipelineAssetPlan["props"] =
+            planProps.length > 0
+                ? planProps.slice(0, 3).map((p) => ({
+                      name: p.name.trim(),
+                      visualPrompt: p.visualPrompt?.trim() || `微距道具设定图，${p.name.trim()}，${genre || "短剧"}关键线索道具，细节锐利，光影克制`,
+                  }))
+                : [
+                      {
+                          name: this.defaultProp(genre),
+                          visualPrompt: `微距道具设定图，${this.defaultProp(genre)}，${genre || "短剧"}关键线索道具，细节锐利，质感写实`,
+                      },
+                  ];
+
+        const hook = brief?.hook?.trim() || this.defaultHook(genre, leadName, cleanIdea);
+        const finalTitle = plan?.title?.trim() || brief?.title?.trim() || title;
+        const logline = plan?.logline?.trim() || cleanIdea;
+        const synopsis =
+            plan?.synopsis?.trim() ||
+            brief?.synopsis?.trim() ||
+            `《${finalTitle}》是一部${genre || "短剧"}：${cleanIdea}。主角${leadName}（${leadRole}）在${setting}被卷入核心冲突，最终迎来「${hook}」。`;
+
+        const planBeats = (plan?.beats ?? []).filter((b) => b.heading?.trim() && b.action?.trim());
+        const beats =
+            planBeats.length >= 2
+                ? planBeats.slice(0, 6).map((b, idx) => ({
+                      scene: b.scene ?? (idx < Math.ceil(planBeats.length / 2) ? 1 : 2),
+                      heading: b.heading.trim(),
+                      action: b.action.trim(),
+                      dialogue: b.dialogue?.trim() || "",
+                  }))
+                : [
+                      {
+                          scene: 1,
+                          heading: `第${episodeNumber}集 场1 · ${setting}`,
+                          action: `开场定调：${cleanIdea}。${leadName}（${leadRole}）在${setting}登场，故事的核心矛盾被瞬间点燃。`,
+                          dialogue: `${leadName}：「${this.genreLine(genre, "opening")}」`,
+                      },
+                      {
+                          scene: 1,
+                          heading: `第${episodeNumber}集 场2 · ${setting}（冲突升级）`,
+                          action: `${coLeadName}现身阻挠，与${leadName}正面交锋，局势急转直下。`,
+                          dialogue: `${coLeadName}：「${this.genreLine(genre, "conflict")}」`,
+                      },
+                      {
+                          scene: 2,
+                          heading: `第${episodeNumber}集 场3 · ${secondScene}（结尾钩子）`,
+                          action: `结尾钩子：${hook}。镜头定格在${leadName}的反应上，为下一集留下悬念。`,
+                          dialogue: `${leadName}：「${this.genreLine(genre, "hook")}」`,
+                      },
+                  ];
+
+        const script: PipelineScript = {
+            title: finalTitle,
+            logline,
+            episodeNumber,
+            synopsis,
+            beats,
+        };
+
+        const cameras = ["低机位缓推 · 35mm", "特写浅景深 · 85mm", "过肩正反打 · 50mm", "急推转拉远 · 24mm"];
+        const planShots = (plan?.shots ?? []).filter((s) => (s.title && s.title.trim()) || (s.prompt && s.prompt.trim()));
+        let shotSpecs: Array<{ scene: number; shot: number; title: string; camera: string; dialogue: string; prompt: string; durationSec: number }>;
+        if (planShots.length >= 2) {
+            shotSpecs = planShots.slice(0, 8).map((s, idx) => ({
+                scene: s.scene ?? (idx < Math.ceil(planShots.length / 2) ? 1 : 2),
+                shot: idx + 1,
+                title: s.title?.trim() || `镜 ${idx + 1}`,
+                camera: s.camera?.trim() || cameras[idx % cameras.length],
+                dialogue: s.dialogue?.trim() || "",
+                prompt: s.prompt?.trim() || `电影级分镜画面，${setting}，@Image1 ${leadName}，${s.title?.trim() || cleanIdea}`,
+                durationSec: Math.max(1, Math.min(30, s.durationSec ?? 5)),
+            }));
+        } else {
+            const templates = [
+                {
+                    scene: 1,
+                    title: "黄金开场·人物登场",
+                    camera: cameras[0],
+                    dialogue: `${leadName}：「${this.genreLine(genre, "opening")}」`,
+                    prompt: `电影级分镜画面，${setting}，${genre || "短剧"}氛围，@Image1 ${leadName}（${leadRole}）步入画面，围绕「${cleanIdea}」展开开场，光影层次丰富。`,
+                    durationSec: 5,
+                },
+                {
+                    scene: 1,
+                    title: "关键细节·情绪转折",
+                    camera: cameras[1],
+                    dialogue: `${leadName}：「${this.genreLine(genre, "clue")}」`,
+                    prompt: `近景特写，@Image1 ${leadName}发现关键线索，眼神由疑惑转为坚定，${setting}环境光映在瞳孔中，细节写实。`,
+                    durationSec: 4,
+                },
+                {
+                    scene: 2,
+                    title: "正面冲突·关系对峙",
+                    camera: cameras[2],
+                    dialogue: `${coLeadName}：「${this.genreLine(genre, "conflict")}」`,
+                    prompt: `${secondScene}电影级对峙镜头，@Image1 ${leadName}与@Image2 ${coLeadName}正面交锋，冷暖双色光交错切割人物轮廓，张力拉满。`,
+                    durationSec: 5,
+                },
+                {
+                    scene: 2,
+                    title: "结尾钩子·悬念留白",
+                    camera: cameras[3],
+                    dialogue: `${leadName}：「${this.genreLine(genre, "hook")}」`,
+                    prompt: `收尾镜头，${hook}，@Image1 ${leadName}定格在${secondScene}，画面留白用于下集续写。`,
+                    durationSec: 5,
+                },
+            ];
+            shotSpecs = templates.slice(0, Math.max(2, Math.min(8, shotCount))).map((t, idx) => ({ ...t, shot: idx + 1 }));
+        }
+
+        return { script, assetPlan: { characters, scenes, props }, shotSpecs };
+    }
+
     private synthesizeStructuredPlan(
         idea: string,
         title: string,
@@ -227,7 +683,12 @@ export class AgentOrchestratorService {
         existingChars?: CharacterMemoryEntry[],
         existingScenes?: Array<{ name: string; description: string; assetId?: string }>,
         prevEpisodeSummary?: string,
+        brief?: PipelineStoryBrief,
+        plan?: PipelinePlanOverride,
     ): { script: PipelineScript; assetPlan: PipelineAssetPlan; shotSpecs: Array<{ scene: number; shot: number; title: string; camera: string; dialogue: string; prompt: string; durationSec: number }> } {
+        if (brief || plan) {
+            return this.synthesizeFromBriefAndPlan(idea, title, episodeNumber, shotCount, brief, plan);
+        }
         const cleanIdea = idea.trim();
         const leadName = existingChars?.[0]?.name || "林晚";
         const coLeadName = existingChars?.[1]?.name || "陈默";
@@ -388,7 +849,11 @@ export class AgentOrchestratorService {
     /** 第 1 步：一句话 -> 剧本 + 资产清单 + 分镜草案（不消耗批量图片/视频额度，停在闸门 1 等待人工剧本定版） */
     async startPipeline(raw: z.input<typeof startPipelineSchema>): Promise<{ pipeline: AgentPipelineRecord; shots: StoryboardShotRecord[] }> {
         const parsed = startPipelineSchema.parse(raw);
-        const title = parsed.title?.trim() || `${parsed.idea.slice(0, 18)}${parsed.idea.length > 18 ? "…" : ""}`;
+        const title =
+            parsed.title?.trim() ||
+            parsed.plan?.title?.trim() ||
+            parsed.brief?.title?.trim() ||
+            `${parsed.idea.slice(0, 18)}${parsed.idea.length > 18 ? "…" : ""}`;
 
         let project = parsed.projectId ? this.storyboard.getProject(parsed.projectId) : null;
         if (!project) {
@@ -399,7 +864,14 @@ export class AgentOrchestratorService {
             });
         }
 
-        const episodeNumber = Math.max(1, (project.memory.lastEpisodeNumber ?? 0) + 1);
+        // 同一项目多次开新一集时，取项目记忆与历史流水线的最大集数 +1，避免同集分镜被覆盖
+        const existingEpisodeMax = Math.max(
+            0,
+            ...this.listPipelines()
+                .filter((p) => p.projectId === project!.id)
+                .map((p) => p.episodeNumber),
+        );
+        const episodeNumber = Math.max(1, Math.max(project.memory.lastEpisodeNumber ?? 0, existingEpisodeMax) + 1);
         const { script, assetPlan, shotSpecs } = this.synthesizeStructuredPlan(
             parsed.idea,
             project.title,
@@ -408,6 +880,8 @@ export class AgentOrchestratorService {
             project.memory.characters,
             project.memory.scenes,
             project.memory.lastEpisodeSummary,
+            parsed.brief,
+            parsed.plan,
         );
 
         const createdShots: StoryboardShotRecord[] = [];
@@ -497,9 +971,104 @@ export class AgentOrchestratorService {
         for (const s of assetPlan.scenes) {
             if (!mergedScenes.some((m) => m.name === s.name)) mergedScenes.push({ name: s.name, description: s.visualPrompt, assetId: s.assetId });
         }
-        this.storyboard.updateProjectMemory(project.id, { characters: mergedChars, scenes: mergedScenes });
+        this.storyboard.updateProjectMemory(project.id, { characters: mergedChars, scenes: mergedScenes, lastEpisodeNumber: episodeNumber });
 
         return { pipeline: this.getPipeline(pipelineId)!, shots: createdShots };
+    }
+
+    /** 在闸门 1 通过前按用户新要求重写当前集的剧本草案（不消耗任何生成额度） */
+    async revisePipelineDraft(
+        pipelineId: string,
+        raw: { idea?: string; title?: string; brief?: PipelineStoryBrief; plan?: PipelinePlanOverride; shotCount?: number },
+    ): Promise<{ pipeline: AgentPipelineRecord; shots: StoryboardShotRecord[] }> {
+        const pipeline = this.getPipeline(pipelineId);
+        if (!pipeline) throw new Error("PIPELINE_NOT_FOUND");
+        if (pipeline.gates.scriptApproved) {
+            throw new GateBlockedError("scriptApproved", "剧本已定版，如需改稿请先撤回剧本确认（闸门 1），再重新描述修改要求。");
+        }
+        const project = this.storyboard.getProject(pipeline.projectId);
+        if (!project) throw new Error("PROJECT_NOT_FOUND");
+        const oldShots = this.storyboard.listShots(pipeline.projectId).filter((s) => s.episode === pipeline.episodeNumber);
+        if (oldShots.some((s) => s.imageAssetId || s.videoAssetId)) {
+            throw new GateBlockedError("scriptApproved", "本集已经生成过分镜图或视频，不能再重写剧本草案；请先新建一集。");
+        }
+        const brief = raw.brief ? startPipelineSchema.shape.brief.parse(raw.brief) : undefined;
+        const plan = raw.plan ? startPipelineSchema.shape.plan.parse(raw.plan) : undefined;
+        const idea = (raw.idea ?? brief?.idea ?? pipeline.idea).trim();
+        if (idea.length < 2) throw new Error("EMPTY_IDEA");
+        const title = raw.title?.trim() || plan?.title?.trim() || brief?.title?.trim() || pipeline.script?.title || project.title;
+        const shotCount = raw.shotCount ?? brief?.shotCount ?? Math.max(2, Math.min(8, oldShots.length || 4));
+        const { script, assetPlan, shotSpecs } = this.synthesizeStructuredPlan(
+            idea,
+            title,
+            pipeline.episodeNumber,
+            shotCount,
+            undefined,
+            undefined,
+            project.memory.lastEpisodeSummary,
+            brief,
+            plan,
+        );
+        const aspectRatio = (project.aspectRatio as "9:16" | "16:9" | "1:1") || "9:16";
+        for (const old of oldShots) await this.storyboard.deleteShot(pipeline.projectId, old.id);
+        const createdShots: StoryboardShotRecord[] = [];
+        for (let i = 0; i < shotSpecs.length; i += 1) {
+            const spec = shotSpecs[i];
+            const shot = await this.storyboard.upsertShot(pipeline.projectId, {
+                episode: pipeline.episodeNumber,
+                scene: spec.scene,
+                shot: spec.shot,
+                title: spec.title,
+                prompt: spec.prompt,
+                dialogue: spec.dialogue,
+                camera: spec.camera,
+                durationSec: spec.durationSec,
+                aspectRatio,
+                characterAssetIds: [],
+                sceneAssetId: assetPlan.scenes[0]?.assetId ?? null,
+                sortOrder: i,
+            });
+            createdShots.push(shot);
+        }
+        pipeline.idea = idea.slice(0, 1000);
+        pipeline.script = script;
+        pipeline.assetPlan = assetPlan;
+        pipeline.storyboardShotIds = createdShots.map((s) => s.id);
+        pipeline.stage = "script_draft";
+        this.savePipeline(pipeline);
+        this.storage.studioDb.db.prepare("UPDATE agent_pipelines SET idea = ? WHERE id = ?").run(pipeline.idea, pipeline.id);
+        // 只替换未确认的草稿角色，保留已确认/锁版/已有锚点资产的角色（可能被往集复用）
+        const nextChars: CharacterMemoryEntry[] = project.memory.characters.filter(
+            (m) => m.profileLocked || m.profileConfirmed || Boolean(m.assetId || m.mainAssetId),
+        );
+        for (const c of assetPlan.characters) {
+            const draft: CharacterMemoryEntry = {
+                name: c.name,
+                role: c.role,
+                description: "",
+                profile: c.profile,
+                profileConfirmed: false,
+                profileLocked: false,
+                profileDraft: true,
+                views: [],
+            };
+            const idx = nextChars.findIndex((m) => m.name === c.name);
+            if (idx >= 0 && !(nextChars[idx].profileLocked || nextChars[idx].profileConfirmed)) nextChars[idx] = draft;
+            else if (idx < 0) nextChars.push(draft);
+        }
+        const keptScenes = project.memory.scenes.filter((s) => Boolean(s.assetId));
+        this.storyboard.updateProjectMemory(pipeline.projectId, {
+            characters: nextChars,
+            scenes: [
+                ...keptScenes,
+                ...assetPlan.scenes
+                    .filter((s) => !keptScenes.some((k) => k.name === s.name))
+                    .map((s) => ({ name: s.name, description: s.visualPrompt, assetId: s.assetId })),
+            ],
+            lastEpisodeNumber: pipeline.episodeNumber,
+        });
+        await this.storyboard.syncToCanvas(pipeline.projectId);
+        return { pipeline: this.getPipeline(pipeline.id)!, shots: createdShots };
     }
 
     /** 审批四道人工确认闸门之一 */

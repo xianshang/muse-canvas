@@ -273,6 +273,16 @@ export class StudioDatabase {
                 encrypted_payload TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS assistant_sessions (
+                conversation_key TEXT PRIMARY KEY,
+                project_id TEXT,
+                pipeline_id TEXT,
+                brief_json TEXT NOT NULL DEFAULT '{}',
+                pending_json TEXT,
+                history_json TEXT NOT NULL DEFAULT '[]',
+                updated_at TEXT NOT NULL
+            );
         `);
 
         // 兼容旧库：为已存在的 storyboard_shots 表补齐可选首/尾帧与 video_mode 列

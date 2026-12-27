@@ -190,7 +190,7 @@ export class OpenAICompatibleProvider implements ProviderAdapter {
             method: "POST",
             headers: this.headers(req.idempotencyKey, { "Content-Type": "application/json" }),
             body: JSON.stringify(body),
-            signal: AbortSignal.timeout(90_000),
+            signal: AbortSignal.timeout(req.timeoutMs ?? 90_000),
         });
         if (!res.ok) throw mapProviderHttpError(res.status, await res.text().catch(() => ""));
         const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };

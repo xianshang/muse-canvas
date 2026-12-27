@@ -67,6 +67,8 @@ export interface TextGenerationRequest {
     temperature?: number;
     jsonMode?: boolean;
     idempotencyKey: string;
+    /** 覆盖默认 90s 超时（对话助手用短超时，避免网关卡住） */
+    timeoutMs?: number;
 }
 
 export interface TextGenerationResult {

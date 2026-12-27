@@ -15,7 +15,7 @@ import {
     X,
 } from "lucide-react";
 import { formatBytes, studioFetch } from "../../lib/studio-api";
-import type { ChatMessage, ConfirmationAction, PromptLibraryItem } from "./types";
+import type { AssistantQuestion, AssistantQuestionOption, ChatMessage, ConfirmationAction, PromptLibraryItem } from "./types";
 
 interface StudioChatPanelProps {
     messages: ChatMessage[];
@@ -24,6 +24,7 @@ interface StudioChatPanelProps {
     aspectRatio: "9:16" | "16:9" | "1:1";
     onChangeAspectRatio: (ar: "9:16" | "16:9" | "1:1") => void;
     onSendIntake: (payload: { text: string; files: File[] }) => Promise<void>;
+    onAnswerOption: (messageId: string, question: AssistantQuestion, option: AssistantQuestionOption) => Promise<void>;
     onConfirmCard: (messageId: string, action: ConfirmationAction, meta: { pipelineId?: string; projectId?: string }) => Promise<void>;
     onClearChat: () => void;
     selectedShotId: string | null;
@@ -35,8 +36,8 @@ const ACCEPTED_FILES =
 
 const QUICK_STARTERS = [
     {
-        label: "一句话创意",
-        text: "暴雨霓虹夜，女侦探林晚在旧钟表店发现一枚显示明天日期的时间码怀表",
+        label: "边问边做",
+        text: "帮我做一部短剧",
     },
     {
         label: "粘贴现成剧本",
@@ -55,6 +56,7 @@ export function StudioChatPanel({
     aspectRatio,
     onChangeAspectRatio,
     onSendIntake,
+    onAnswerOption,
     onConfirmCard,
     onClearChat,
     selectedShotId,
@@ -185,11 +187,11 @@ export function StudioChatPanel({
                         <div className="text-[13px] font-semibold text-slate-900 flex items-center gap-1.5">
                             <span>创作助手</span>
                             <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
-                                5模式自动续接
+                                边问边做 · 5阶段接力
                             </span>
                         </div>
                         <div className="text-[11px] text-slate-400 truncate">
-                            丢进任何材料，自动跳到正确步骤
+                            先问关键问题，再出草案；生成需你确认
                         </div>
                     </div>
                 </div>
@@ -247,6 +249,41 @@ export function StudioChatPanel({
                                         </div>
                                     )}
                                     <div className="whitespace-pre-wrap break-words">{msg.text}</div>
+
+                                    {/* 边问边做：关键问题可点选项（回答后原消息自动收起） */}
+                                    {msg.questions && msg.questions.length > 0 && !msg.answeredLabel && (
+                                        <div className="mt-3 space-y-2">
+                                            {msg.questions.map((q) => (
+                                                <div
+                                                    key={q.id}
+                                                    className="rounded-xl border border-indigo-200/80 bg-indigo-50/50 p-2.5 space-y-2"
+                                                >
+                                                    <div className="text-[11px] font-medium text-slate-700 leading-relaxed">
+                                                        {q.prompt}
+                                                    </div>
+                                                    <div className="flex flex-wrap gap-1.5">
+                                                        {q.options.map((opt) => (
+                                                            <button
+                                                                key={opt.id}
+                                                                type="button"
+                                                                disabled={sending}
+                                                                title={opt.hint || opt.label}
+                                                                onClick={() => void onAnswerOption(msg.id, q, opt)}
+                                                                className="px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-white hover:border-indigo-400 hover:bg-indigo-50 disabled:opacity-50 disabled:cursor-not-allowed text-[11px] text-indigo-800 text-left leading-snug transition shadow-2xs"
+                                                            >
+                                                                {opt.label}
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                    {q.allowFreeText && (
+                                                        <div className="text-[10px] text-slate-400">
+                                                            也可以直接在下方输入框用自己的话回答
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
 
                                     {/* 交互式内联确认卡片 */}
                                     {msg.confirmationCard && (
@@ -425,7 +462,7 @@ export function StudioChatPanel({
                 {sending && (
                     <div className="flex items-center gap-2 text-xs text-indigo-600 bg-white border border-indigo-100 rounded-xl px-3 py-2.5 shadow-2xs">
                         <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-                        <span>正在智能识别输入类型并同步中间流水线与资产库...</span>
+                        <span>正在理解你的想法并推进当前流水线阶段...</span>
                     </div>
                 )}
 
@@ -570,7 +607,7 @@ export function StudioChatPanel({
                             void handleSubmit();
                         }
                     }}
-                    placeholder="说一句话创意、粘贴剧本/分镜表，或拖入图片/视频/音频/项目 .zip..."
+                    placeholder="说说你的故事想法、回答上方问题，或粘贴剧本/分镜表、拖入素材与 .zip..."
                     className="w-full resize-none rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:border-indigo-400 focus:outline-none px-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 leading-relaxed transition"
                 />
 
