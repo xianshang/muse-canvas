@@ -168,8 +168,25 @@ function quotaBarColor(pct: number): string {
     return "bg-emerald-500";
 }
 
+const CHANNEL_PREF_KEY = "muse-canvas:preferred-channel-id";
+
+/** 默认落到真实网关渠道 G（50 账号轮询池），而不是 mock 渠道 A；用户手动选择后记住偏好。 */
+function preferredChannelId(channels: PoolChannel[]): string {
+    if (!channels.length) return "";
+    try {
+        const saved = window.localStorage.getItem(CHANNEL_PREF_KEY) || "";
+        if (saved && channels.some((c) => c.id === saved)) return saved;
+    } catch { /* localStorage 不可用时忽略 */ }
+    const gateway = channels.find((c) => c.id === "G" || /muse2api|18610/i.test(`${c.id} ${c.name} ${c.branch}`));
+    return gateway?.id || channels[0].id;
+}
+
+function rememberChannel(id: string) {
+    try { window.localStorage.setItem(CHANNEL_PREF_KEY, id); } catch { /* ignore */ }
+}
+
 export default function AccountPoolPanel({ channels }: { channels: PoolChannel[] }) {
-    const [selectedId, setSelectedId] = useState<string>("");
+    const [selectedId, setSelectedId] = useState<string>(() => preferredChannelId(channels));
     const [pool, setPool] = useState<Record<string, AccountPoolResponse>>({});
     const [loading, setLoading] = useState<Record<string, boolean>>({});
     const [loaded, setLoaded] = useState<Record<string, boolean>>({});
@@ -193,11 +210,11 @@ export default function AccountPoolPanel({ channels }: { channels: PoolChannel[]
     const [credCodes, setCredCodes] = useState<Record<number, string>>({});
     const [credSubmitting, setCredSubmitting] = useState<number | null>(null);
 
-    const activeId = selectedId || channels[0]?.id || "";
+    const activeId = selectedId || preferredChannelId(channels);
 
     useEffect(() => {
         if (!selectedId && channels.length > 0) {
-            setSelectedId(channels[0].id);
+            setSelectedId(preferredChannelId(channels));
         }
     }, [channels, selectedId]);
 
@@ -450,7 +467,7 @@ export default function AccountPoolPanel({ channels }: { channels: PoolChannel[]
                     <button
                         key={ch.id}
                         type="button"
-                        onClick={() => setSelectedId(ch.id)}
+                        onClick={() => { setSelectedId(ch.id); rememberChannel(ch.id); }}
                         className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
                             ch.id === activeId
                                 ? "border-indigo-300 bg-indigo-50 text-indigo-700"

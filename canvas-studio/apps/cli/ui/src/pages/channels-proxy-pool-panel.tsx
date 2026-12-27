@@ -152,6 +152,23 @@ const IMPORT_PLACEHOLDER = [
     "203.0.113.9:8080",
 ].join("\n");
 
+const CHANNEL_PREF_KEY = "muse-canvas:preferred-channel-id";
+
+/** 与账号池保持同一渠道偏好：默认真实网关 G，用户手动选择后记住。 */
+function preferredChannelId(channels: PoolChannel[]): string {
+    if (!channels.length) return "";
+    try {
+        const saved = window.localStorage.getItem(CHANNEL_PREF_KEY) || "";
+        if (saved && channels.some((c) => c.id === saved)) return saved;
+    } catch { /* localStorage 不可用时忽略 */ }
+    const gateway = channels.find((c) => c.id === "G" || /muse2api|18610/i.test(`${c.id} ${c.name} ${c.branch}`));
+    return gateway?.id || channels[0].id;
+}
+
+function rememberChannel(id: string) {
+    try { window.localStorage.setItem(CHANNEL_PREF_KEY, id); } catch { /* ignore */ }
+}
+
 export default function ProxyPoolPanel({ channels }: { channels: PoolChannel[] }) {
     const [pool, setPool] = useState<ProxyPoolResponse | null>(null);
     const [loading, setLoading] = useState(false);
@@ -167,18 +184,18 @@ export default function ProxyPoolPanel({ channels }: { channels: PoolChannel[] }
     const [busyKey, setBusyKey] = useState<string>("");
     const [notice, setNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
 
-    const [channelId, setChannelId] = useState<string>("");
+    const [channelId, setChannelId] = useState<string>(() => preferredChannelId(channels));
     const [accounts, setAccounts] = useState<ChannelAccount[]>([]);
     const [accountsStatus, setAccountsStatus] = useState<string>("");
     const [accountsErr, setAccountsErr] = useState("");
     const [accountsLoading, setAccountsLoading] = useState(false);
     const [bindSel, setBindSel] = useState<Record<string, string>>({});
 
-    const activeChannelId = channelId || channels[0]?.id || "";
+    const activeChannelId = channelId || preferredChannelId(channels);
 
     useEffect(() => {
         if (!channelId && channels.length > 0) {
-            setChannelId(channels[0].id);
+            setChannelId(preferredChannelId(channels));
         }
     }, [channels, channelId]);
 
@@ -564,7 +581,7 @@ export default function ProxyPoolPanel({ channels }: { channels: PoolChannel[] }
                             <button
                                 key={ch.id}
                                 type="button"
-                                onClick={() => setChannelId(ch.id)}
+                                onClick={() => { setChannelId(ch.id); rememberChannel(ch.id); }}
                                 className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
                                     ch.id === activeChannelId
                                         ? "border-indigo-300 bg-indigo-50 text-indigo-700"

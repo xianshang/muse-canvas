@@ -64,6 +64,9 @@ verify-*.png
 canvas-studio/apps/cli/dist.*/
 canvas-studio/apps/cli/ui/dist.*/
 
+# 本地验证产物与生成的启动台（由 output/_gen_launcher.py 从 .env.local 注入密钥）
+output/
+
 # 系统文件
 .DS_Store
 

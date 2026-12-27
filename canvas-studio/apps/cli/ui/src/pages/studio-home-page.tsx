@@ -296,6 +296,7 @@ export default function StudioHomePage() {
 
     const [messagesByProject, setMessagesByProject] = useState<Record<string, ChatMessage[]>>({});
     const [sendingIntake, setSendingIntake] = useState(false);
+    const [chatMode, setChatMode] = useState<"intake" | "chat">("intake");
     const [confirmingMessageId, setConfirmingMessageId] = useState<string | null>(null);
     const [busyAction, setBusyAction] = useState<string | null>(null);
     const [uploadingDrawer, setUploadingDrawer] = useState(false);
@@ -710,6 +711,44 @@ export default function StudioHomePage() {
             }
         },
         [activeChatKey, activeProjectId, appendMessages, applyAssistantResult, aspectRatio, sendingIntake, showToast],
+    );
+
+    /** AI 对话模式：直接把问题送进已配好的 Muse2API 网关渠道，模型回复直接落在左栏对话里。 */
+    const handleSendChat = useCallback(
+        async (text: string) => {
+            const cleanText = text.trim();
+            if (!cleanText) return;
+            appendMessages(activeChatKey, [
+                { id: uid("usr"), role: "user", text: cleanText, timestamp: nowTime() },
+            ]);
+            setSendingIntake(true);
+            try {
+                const res = await studioFetch<{ choices?: Array<{ message?: { content?: string } }> }>(
+                    "/api/models/agent",
+                    {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            groupId: "gateway-default",
+                            model: "muse-spark",
+                            protocol: "chat-completions",
+                            protocolHeaders: {},
+                            stream: false,
+                            body: { messages: [{ role: "user", content: cleanText }], stream: false },
+                        }),
+                    },
+                );
+                const answer = res.ok
+                    ? res.data?.choices?.[0]?.message?.content?.trim() || "（模型返回了空内容）"
+                    : `模型调用失败：${res.error || "未知错误"}`;
+                appendMessages(activeChatKey, [
+                    { id: uid("ai"), role: "assistant", text: answer, timestamp: nowTime() },
+                ]);
+            } finally {
+                setSendingIntake(false);
+            }
+        },
+        [activeChatKey, appendMessages],
     );
 
     const runApproveGate = useCallback(
@@ -1661,6 +1700,9 @@ export default function StudioHomePage() {
                     onChangeAspectRatio={setAspectRatio}
                     onSendIntake={handleSendIntake}
                     onAnswerOption={handleAnswerOption}
+                    chatMode={chatMode}
+                    onChangeChatMode={setChatMode}
+                    onSendChat={handleSendChat}
                     onConfirmCard={handleConfirmCard}
                     onClearChat={() =>
                         setMessagesByProject((prev) => ({

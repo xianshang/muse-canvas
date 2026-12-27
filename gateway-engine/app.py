@@ -2473,23 +2473,32 @@ def _admin_html() -> str:
     p = os.path.join(BASE_DIR, "admin.html")
     try:
         with open(p, encoding="utf-8") as f:
-            return f.read()
+            html = f.read()
     except OSError:
         return ("<!doctype html><meta charset=utf-8><body style='background:#0b0f19;"
                 "color:#e6e8ee;font-family:system-ui;padding:40px'>"
                 "<h2>muse2api</h2><p>管理页面文件 admin.html 缺失。</p>"
                 "<p>接口可用：<code>/v1/images/generations</code>、"
                 "<code>/v1/videos</code></p></body>")
+    # 本机部署：把服务端持有的 API Key 注入管理页，免去每次手填。
+    # 仅监听 127.0.0.1，密钥本就在 .env / .env.local，HTML 源码可见属于本机可信范围；
+    # 同时避免内置预览 iframe 的 localStorage 被隔离导致「每次都要粘贴」。
+    if CFG.api_key:
+        inject = ("<script>window.__MUSE2API_LOCAL_KEY__="
+                  + json.dumps(CFG.api_key, ensure_ascii=False).replace("<", "\\u003c")
+                  + ";</script>")
+        html = html.replace("</head>", inject + "\n</head>", 1) if "</head>" in html else inject + html
+    return html
 
 
 @app.get("/", response_class=HTMLResponse)
 def index():
-    return _admin_html()
+    return HTMLResponse(_admin_html(), headers={"Cache-Control": "no-store"})
 
 
 @app.get("/admin", response_class=HTMLResponse)
 def admin_page():
-    return _admin_html()
+    return HTMLResponse(_admin_html(), headers={"Cache-Control": "no-store"})
 
 
 

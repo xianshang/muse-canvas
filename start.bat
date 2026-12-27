@@ -15,6 +15,12 @@ if exist "%CD%\gateway-engine\.env.local" (
 )
 if not defined MUSE2API_GATEWAY_KEY set "MUSE2API_GATEWAY_KEY=m2a_local_gateway_change_me"
 
+rem 网关需要 uvicorn；PATH 首位可能是 WorkBuddy 自带 Python（未装 uvicorn），挑一个能用的解释器
+set "GATEWAY_PY=python"
+python -c "import uvicorn" >nul 2>nul || set "GATEWAY_PY=%LOCALAPPDATA%\Programs\Python\Python314\python.exe"
+if not "%GATEWAY_PY%"=="python" if not exist "%GATEWAY_PY%" set "GATEWAY_PY=python"
+"%GATEWAY_PY%" -c "import uvicorn" >nul 2>nul || (echo [ERROR] No Python with uvicorn found, run: python -m pip install uvicorn fastapi & pause & exit /b 1)
+
 where node >nul 2>nul || (echo [ERROR] Node.js not found, install Node 22+ first & pause & exit /b 1)
 where pnpm >nul 2>nul || (echo [ERROR] pnpm not found, run: npm i -g pnpm & pause & exit /b 1)
 where python >nul 2>nul || (echo [ERROR] Python not found, install Python 3.10+ with Add to PATH & pause & exit /b 1)
@@ -43,7 +49,7 @@ python gateway-engine\check_proxy.py
 echo [3/4] Starting multi-account gateway muse2api (127.0.0.1:%GATEWAY_PORT%) if not running ...
 netstat -ano | findstr ":%GATEWAY_PORT% .*LISTENING" >nul 2>nul || (
   pushd gateway-engine
-  start "muse-canvas-gateway" /min python -m uvicorn app:app --host 127.0.0.1 --port %GATEWAY_PORT%
+  start "muse-canvas-gateway" /min "%GATEWAY_PY%" -m uvicorn app:app --host 127.0.0.1 --port %GATEWAY_PORT%
   popd
 )
 

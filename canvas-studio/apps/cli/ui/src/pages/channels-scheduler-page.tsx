@@ -72,6 +72,24 @@ interface LedgerRow {
     duration_s: number | null;
 }
 
+interface AccountPoolSnapshot {
+    ok: boolean;
+    reachable: boolean;
+    channel_id: string;
+    channel_name: string;
+    accounts: Array<{ id: string; label: string; display_status?: string; enabled?: boolean }>;
+    stats: {
+        total: number;
+        enabled: number;
+        disabled: number;
+        healthy: number;
+        error: number;
+        expiring: number;
+        expired: number;
+        cooling: number;
+    };
+}
+
 interface ChannelsDetail {
     channels: ChannelItem[];
     probes: Array<Record<string, unknown>>;
@@ -107,7 +125,19 @@ export default function ChannelsSchedulerPage() {
     const [probing, setProbing] = useState(false);
     const [error, setError] = useState("");
     const [notice, setNotice] = useState("");
-    const [viewTab, setViewTab] = useState<"overview" | "accounts" | "proxies">("overview");
+    const [viewTab, setViewTab] = useState<"overview" | "accounts" | "proxies">(() => {
+        try {
+            const saved = window.localStorage.getItem("muse-canvas:channels-tab");
+            if (saved === "overview" || saved === "accounts" || saved === "proxies") return saved;
+        } catch { /* ignore */ }
+        return "accounts";
+    });
+    const [poolSnapshot, setPoolSnapshot] = useState<AccountPoolSnapshot | null>(null);
+
+    const switchTab = (tab: "overview" | "accounts" | "proxies") => {
+        setViewTab(tab);
+        try { window.localStorage.setItem("muse-canvas:channels-tab", tab); } catch { /* ignore */ }
+    };
 
     // Dispatch simulator state
     const [multiRef, setMultiRef] = useState(false);
@@ -149,9 +179,18 @@ export default function ChannelsSchedulerPage() {
         }
     }, []);
 
+    const loadAccountSnapshot = useCallback(async () => {
+        try {
+            const res = await fetch("/api/muse-py/ext/channels/G/account-pool?tasks=0");
+            const data = await res.json();
+            if (res.ok && data?.ok) setPoolSnapshot(data as AccountPoolSnapshot);
+        } catch { /* 速览失败不阻塞主页面 */ }
+    }, []);
+
     useEffect(() => {
         void loadDetail(false);
-    }, [loadDetail]);
+        void loadAccountSnapshot();
+    }, [loadDetail, loadAccountSnapshot]);
 
     const runDispatch = async (simulateFault = "", faultChannel = "") => {
         setDispatching(true);
@@ -344,11 +383,61 @@ export default function ChannelsSchedulerPage() {
                     </div>
                 )}
 
+                {/* 真实账号池速览：直接读 G 网关 /admin/accounts，避免总览页只剩 mock 埋点 */}
+                {poolSnapshot && (
+                    <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex items-center gap-2 text-sm font-semibold text-indigo-900">
+                                <Activity className="h-4 w-4 text-indigo-600" />
+                                G 网关真实账号池
+                                <span className="rounded-full border border-indigo-300 bg-white px-2 py-0.5 text-xs font-normal text-indigo-700">
+                                    只读 · 实时
+                                </span>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => switchTab("accounts")}
+                                className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
+                            >
+                                查看全部账号 →
+                            </button>
+                        </div>
+                        <div className="mt-3 flex flex-wrap gap-2 text-xs">
+                            {[
+                                ["账号总数", poolSnapshot.stats.total],
+                                ["已启用", poolSnapshot.stats.enabled],
+                                ["冷却中", poolSnapshot.stats.cooling],
+                                ["异常", poolSnapshot.stats.error],
+                            ].map(([label, value]) => (
+                                <div key={String(label)} className="rounded-lg border border-indigo-200 bg-white px-3 py-2 text-center min-w-[86px]">
+                                    <div className="text-lg font-semibold text-indigo-700">{value}</div>
+                                    <div className="text-[11px] text-zinc-500">{label}</div>
+                                </div>
+                            ))}
+                        </div>
+                        <div className="mt-3 flex flex-wrap gap-1.5">
+                            {poolSnapshot.accounts.slice(0, 6).map((a) => (
+                                <span key={a.id} className="rounded-md border border-indigo-200 bg-white px-2 py-1 text-[11px] text-zinc-600">
+                                    {a.label}
+                                </span>
+                            ))}
+                            {poolSnapshot.accounts.length > 6 && (
+                                <span className="rounded-md border border-indigo-200 bg-white px-2 py-1 text-[11px] text-indigo-600">
+                                    +{poolSnapshot.accounts.length - 6} 个…
+                                </span>
+                            )}
+                        </div>
+                        <p className="mt-2 text-[11px] text-indigo-700/80">
+                            上方「调度总览」的计数与流水来自本地派单模拟（A/B 为 mock 实例）；真实 50 个账号只在这里与「账号池（轮询）」标签展示。
+                        </p>
+                    </div>
+                )}
+
                 {/* View tabs: 调度总览 / 只读账号池 */}
                 <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-200 bg-white p-1 shadow-xs">
                     <button
                         type="button"
-                        onClick={() => setViewTab("overview")}
+                        onClick={() => switchTab("overview")}
                         className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
                             viewTab === "overview"
                                 ? "bg-zinc-900 text-white"
@@ -359,7 +448,7 @@ export default function ChannelsSchedulerPage() {
                     </button>
                     <button
                         type="button"
-                        onClick={() => setViewTab("accounts")}
+                        onClick={() => switchTab("accounts")}
                         className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
                             viewTab === "accounts"
                                 ? "bg-zinc-900 text-white"
@@ -373,7 +462,7 @@ export default function ChannelsSchedulerPage() {
                     </button>
                     <button
                         type="button"
-                        onClick={() => setViewTab("proxies")}
+                        onClick={() => switchTab("proxies")}
                         className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
                             viewTab === "proxies"
                                 ? "bg-zinc-900 text-white"

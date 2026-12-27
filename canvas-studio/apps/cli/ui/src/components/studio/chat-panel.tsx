@@ -6,6 +6,7 @@ import {
     FileText,
     Film,
     Loader2,
+    MessageSquare,
     Paperclip,
     Search,
     Send,
@@ -25,6 +26,9 @@ interface StudioChatPanelProps {
     onChangeAspectRatio: (ar: "9:16" | "16:9" | "1:1") => void;
     onSendIntake: (payload: { text: string; files: File[] }) => Promise<void>;
     onAnswerOption: (messageId: string, question: AssistantQuestion, option: AssistantQuestionOption) => Promise<void>;
+    chatMode: "intake" | "chat";
+    onChangeChatMode: (mode: "intake" | "chat") => void;
+    onSendChat: (text: string) => Promise<void>;
     onConfirmCard: (messageId: string, action: ConfirmationAction, meta: { pipelineId?: string; projectId?: string }) => Promise<void>;
     onClearChat: () => void;
     selectedShotId: string | null;
@@ -57,6 +61,9 @@ export function StudioChatPanel({
     onChangeAspectRatio,
     onSendIntake,
     onAnswerOption,
+    chatMode,
+    onChangeChatMode,
+    onSendChat,
     onConfirmCard,
     onClearChat,
     selectedShotId,
@@ -136,6 +143,11 @@ export function StudioChatPanel({
         if (sending) return;
         const trimmed = text.trim();
         if (!trimmed && stagedFiles.length === 0) return;
+        if (chatMode === "chat" && trimmed && stagedFiles.length === 0) {
+            setText("");
+            await onSendChat(trimmed);
+            return;
+        }
         const filesToSend = [...stagedFiles];
         setText("");
         setStagedFiles([]);
@@ -607,7 +619,7 @@ export function StudioChatPanel({
                             void handleSubmit();
                         }
                     }}
-                    placeholder="说说你的故事想法、回答上方问题，或粘贴剧本/分镜表、拖入素材与 .zip..."
+                    placeholder={chatMode === "chat" ? "直接问模型，例如：帮我写一段雨夜霓虹的开场旁白…" : "说说你的故事想法、回答上方问题，或粘贴剧本/分镜表、拖入素材与 .zip..."}
                     className="w-full resize-none rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:border-indigo-400 focus:outline-none px-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 leading-relaxed transition"
                 />
 
@@ -651,6 +663,20 @@ export function StudioChatPanel({
                             </span>
                         </button>
 
+                        <button
+                            type="button"
+                            onClick={() => onChangeChatMode(chatMode === "chat" ? "intake" : "chat")}
+                            className={`h-8 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 transition ${
+                                chatMode === "chat"
+                                    ? "border-indigo-300 bg-indigo-50 text-indigo-700"
+                                    : "border-slate-200 bg-white hover:bg-slate-50 text-slate-600"
+                            }`}
+                            title="切换：AI 对话直接调用 Muse2API 网关模型回复；创意导入走五阶段编排"
+                        >
+                            <MessageSquare className="h-3.5 w-3.5" />
+                            <span>{chatMode === "chat" ? "AI 对话" : "创意导入"}</span>
+                        </button>
+
                         <select
                             value={aspectRatio}
                             onChange={(e) => onChangeAspectRatio(e.target.value as "9:16" | "16:9" | "1:1")}
@@ -670,7 +696,7 @@ export function StudioChatPanel({
                         className="h-8 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-45 text-white text-xs font-medium inline-flex items-center gap-1.5 shadow-xs transition shrink-0"
                     >
                         {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-                        <span>发送</span>
+                        <span>{chatMode === "chat" ? "问模型" : "发送"}</span>
                     </button>
                 </div>
             </div>
